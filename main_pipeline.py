@@ -152,21 +152,18 @@ def run_full_analysis(
             logger.info(f"  ✅ Дубликаты: 0")
         
         # ====================================================================
-        # ЭТАП 3: ГЕНЕРАЦИЯ EXCEL ОТЧЁТОВ (TODO)
+        # ЭТАП 3: ГЕНЕРАЦИЯ EXCEL ОТЧЁТОВ
         # ====================================================================
         logger.info("\n" + "=" * 80)
         logger.info("ЭТАП 3: ГЕНЕРАЦИЯ EXCEL ОТЧЁТОВ")
         logger.info("=" * 80)
         
-        logger.warning("⚠️ Excel генератор ещё не реализован (TODO)")
-        logger.info("Данные доступны в DuckDB для ручных запросов")
+        from analysis_v2.reports.excel_reporter import generate_excel_report
         
-        # TODO: Вызвать Excel генератор
-        # from analysis_v2.reports.excel_reporter import generate_excel_report
-        # excel_file = generate_excel_report(queries, output_dir, timestamp)
-        # results["excel_report"] = str(excel_file)
+        excel_file = generate_excel_report(queries, output_dir, timestamp)
+        results["excel_report"] = str(excel_file)
         
-        results["excel_report"] = None
+        logger.info(f"✅ Excel отчёт создан: {excel_file.name}")
         
         # ====================================================================
         # ЗАВЕРШЕНИЕ
@@ -252,6 +249,8 @@ def main():
     print(f"Фантомных каналов: {results.get('phantom_count', 0):,} (убыток {results.get('phantom_loss', 0):,.2f} руб)")
     print(f"Убыточных контрактов: {results.get('loss_contracts_count', 0):,} (убыток {results.get('loss_contracts_total', 0):,.2f} руб)")
     print(f"Лог-файл: {results['log_file']}")
+    if results.get('excel_report'):
+        print(f"Excel отчёт: {results['excel_report']}")
     print("=" * 80)
 
 

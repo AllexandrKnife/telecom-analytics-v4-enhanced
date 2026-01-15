@@ -58,3 +58,18 @@
 - Изменения критичных файлов без проверки
 - Игнорирования ошибок валидации
 - Коммитов без обновления CONTINUITY.md
+
+## Работа с Git и файловой системой
+
+**КРИТИЧНО**: Используй ТОЛЬКО MCP API, НЕ `run_command`:
+
+- ✅ **Git операции**: `mcp_git_git_add`, `mcp_git_git_commit`, `mcp_git_git_status`, `mcp_git_git_log`
+- ✅ **Файловые операции**: `write_to_file`, `view_file`, `replace_file_content`, `multi_replace_file_content`
+- ❌ **ЗАПРЕЩЕНО**: `run_command` для git/файлов (требует подтверждения пользователя)
+
+**Исключения** (когда `run_command` допустим):
+- Запуск Python скриптов (`python test.py`)
+- Установка пакетов (`pip install`)
+- Команды, специфичные для проекта
+
+**Для git push**: Используй `run_command` с `SafeToAutoRun=false` (требует подтверждения для безопасности)

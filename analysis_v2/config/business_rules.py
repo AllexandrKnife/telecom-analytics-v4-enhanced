@@ -129,7 +129,7 @@ INPUT_DIR: Final[str] = "input"
 INPUT_FILE_PATTERN: Final[str] = "*.xlsx"
 
 # Кеш
-CACHE_DIR: Final[str] = "cache/v2"
+CACHE_DIR: Final[str] = "cache/v2_fixed"
 CACHE_FORMAT: Final[str] = "parquet"
 
 # Выходные данные

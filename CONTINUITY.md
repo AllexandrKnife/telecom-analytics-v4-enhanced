@@ -24,6 +24,7 @@ Last updated: 2026-01-16 01:16 (MSK)
 - **2026-01-16**: Маржа — хранить ТОЛЬКО в процентах (10.0 = 10%), НЕ в долях
 - **2026-01-16**: Работа с Git/файлами — ТОЛЬКО через MCP API, НЕ через `run_command`
 - **2026-01-16**: Excel отчёт — 6 листов с форматированием, автофильтрами, freeze panes
+- **2026-01-16**: Настроен MCP Terminal (@stat-guy/terminal-mcp) и Python wrapper для команд
 
 ## Состояние (State)
 
@@ -108,4 +109,5 @@ python main_pipeline.py input/data.xlsx -o output/custom
 
 **MCP серверы:**
 - `mcp_git` — для Git операций
-- `mcp_filesystem` — для файловых операций
+- `mcp_filesystem` — для файловых операций (вкл. `run_command.py`)
+- `mcp_terminal` — для прямых команд (экспериментально)

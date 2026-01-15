@@ -116,36 +116,88 @@ def standardize_columns(df: pl.DataFrame) -> pl.DataFrame:
 
 
 def convert_margin_percent(df: pl.DataFrame) -> pl.DataFrame:
-    """Конвертация маржи из object в float.
+    """Конвертация маржи: умный детект формата (доли vs проценты).
     
-    Маржинальность в % может быть в формате:
-    - "10.5%" → 10.5
-    - "10,5%" → 10.5
-    - 10.5 → 10.5
-    
-    Args:
-        df: DataFrame с колонкой маржи
-        
-    Returns:
-        DataFrame с конвертированной маржей
+    Алгоритм:
+    1. Приводим колонку к float.
+    2. Берём выборку строк, где есть Выручка и Затраты.
+    3. Считаем расчетную маржу.
+    4. Сравниваем: колонка похожа на доли (0.1) или на проценты (10.0)?
+    5. Приводим к целевому формату (ПРОЦЕНТЫ).
     """
     if br.COL_MARGIN_PCT not in df.columns:
-        logger.warning(f"Колонка '{br.COL_MARGIN_PCT}' не найдена, пропускаем конвертацию")
         return df
     
-    logger.debug(f"Конвертация '{br.COL_MARGIN_PCT}' из object в float...")
-    
-    # Конвертация через Polars expressions
+    # 1. Базовая очистка и конвертация в float
     df = df.with_columns([
         pl.col(br.COL_MARGIN_PCT)
-        .cast(pl.Utf8)  # Сначала в строку
-        .str.replace_all("%", "")  # Убираем %
-        .str.replace_all(",", ".")  # Заменяем , на .
-        .str.strip_chars()  # Убираем пробелы
-        .cast(pl.Float64, strict=False)  # Конвертируем в float
+        .cast(pl.Utf8)
+        .str.replace_all("%", "")
+        .str.replace_all(",", ".")
+        .str.strip_chars()
+        .cast(pl.Float64, strict=False)
         .alias(br.COL_MARGIN_PCT)
     ])
     
+    # Если нет колонок для проверки, просто возвращаем (или используем эвристику)
+    missing_cols = []
+    if br.COL_REVENUE not in df.columns: missing_cols.append(br.COL_REVENUE)
+    if br.COL_COST not in df.columns: missing_cols.append(br.COL_COST)
+    
+    if missing_cols:
+        logger.warning(f"⚠️ Не хватает колонок для сверки маржи: {missing_cols}. Пропускаем умный детект. Доступные колонки: {df.columns}")
+        return df
+
+    try:
+        # 2. Берем выборку для теста (не пустые, выручка > 1000 для стабильности)
+        # Доп фильтрация: убираем строки где маржа явно 0 или null до конвертации
+        # Но у нас уже float
+        
+        sample = (
+            df.filter(
+                (pl.col(br.COL_REVENUE).is_not_null()) & 
+                (pl.col(br.COL_COST).is_not_null()) & 
+                (pl.col(br.COL_MARGIN_PCT).is_not_null()) &
+                (pl.col(br.COL_REVENUE) > 1000) &
+                (pl.col(br.COL_MARGIN_PCT).abs() > 0.0001) # Исключаем нули
+            )
+            .sample(n=min(100, len(df)), seed=42) # До 100 строк
+        )
+        
+        logger.info(f"🔎 Выборка для анализа маржи: {len(sample)} строк")
+        
+        if len(sample) < 5:
+            logger.warning(f"⚠️ Слишком мало данных для сверки маржи: {len(sample)} строк. Пропускаю.")
+            return df
+            
+        # 3. Считаем варианты
+        rev = sample[br.COL_REVENUE]
+        cost = sample[br.COL_COST]
+        orig = sample[br.COL_MARGIN_PCT]
+        
+        calc_pct = (rev - cost) / rev * 100
+        
+        # Печатаем пример для отладки
+        logger.info(f"Пример данных:\nRev: {rev[0]}\nCost: {cost[0]}\nOrig Margin: {orig[0]}\nCalc Margin %: {calc_pct[0]}")
+        
+        mae_if_percent = (orig - calc_pct).abs().mean()
+        mae_if_ratio = (orig * 100 - calc_pct).abs().mean()
+        
+        logger.info(f"📊 Результаты анализа формата маржи: MAE_if_percent={mae_if_percent:.4f}, MAE_if_ratio={mae_if_ratio:.4f}")
+        
+        if mae_if_ratio < mae_if_percent:
+            logger.warning(f"💡 ОБНАРУЖЕНЫ ДОЛИ (0.XX)! Конвертирую в ПРОЦЕНТЫ (умножаю на 100).")
+            df = df.with_columns([
+                (pl.col(br.COL_MARGIN_PCT) * 100).alias(br.COL_MARGIN_PCT)
+            ])
+        else:
+            logger.info(f"✅ Данные уже в ПРОЦЕНТАХ (XX.X). Оставляю как есть.")
+            
+    except Exception as e:
+        logger.error(f"❌ Ошибка при умной конвертации маржи: {e}")
+        import traceback
+        logger.error(traceback.format_exc())
+        
     return df
 
 

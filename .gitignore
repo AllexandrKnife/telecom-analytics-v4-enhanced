@@ -49,7 +49,7 @@ cache/
 # Output
 output/
 exports/
-reports/
+/reports/
 
 # Data files (НЕ коммитим данные!)
 *.xlsx

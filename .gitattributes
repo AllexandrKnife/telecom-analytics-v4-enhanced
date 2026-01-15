@@ -1,0 +1,53 @@
+# Настройка переводов строк для Git
+
+# Автоматическое определение текстовых файлов
+* text=auto
+
+# Python файлы
+*.py text eol=lf
+*.pyi text eol=lf
+
+# Конфигурация
+*.yml text eol=lf
+*.yaml text eol=lf
+*.toml text eol=lf
+*.ini text eol=lf
+*.cfg text eol=lf
+
+# Документация
+*.md text eol=lf
+*.rst text eol=lf
+*.txt text eol=lf
+
+# JSON
+*.json text eol=lf
+
+# Shell scripts
+*.sh text eol=lf
+*.bash text eol=lf
+
+# Batch scripts (Windows)
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Git
+.gitignore text eol=lf
+.gitattributes text eol=lf
+
+# Бинарные файлы
+*.xlsx binary
+*.xls binary
+*.parquet binary
+*.feather binary
+*.db binary
+*.sqlite binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.tar binary
+*.gz binary

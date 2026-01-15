@@ -35,16 +35,20 @@ Last updated: 2026-01-16 00:26 (MSK)
 - Выполнен initial commit (4ee9812)
 - Настроен GitHub remote
 - Выполнен push на GitHub (37 объектов, 40.76 KiB)
-- Актуализированы настройки `.agent/` (обновлено название проекта)
+- Актуализированы настройки `.agent/` (обновлено название проекта v3 → v4_SQL)
+- Создан `CONTINUITY.md` с текущим состоянием проекта
+- Добавлены `.agent/` и `CONTINUITY.md` в Git
+- Выполнен коммит актуализации (f9fd4f1)
+- Push на GitHub выполнен успешно
 
 ## Сейчас (Now)
 
-Создание `CONTINUITY.md` и добавление `.agent/` в Git.
+Проект полностью настроен и готов к разработке.
 
 ## Далее (Next)
 
-- Начать разработку модулей в `analysis_v2/core/`
-- Написать тесты в `tests/`
+- Начать разработку модулей в `analysis_v2/core/` (io.py, calculations.py, contract_diagnostics.py, data_quality.py)
+- Написать unit-тесты в `tests/unit/`
 - Настроить CI/CD (опционально)
 
 ## Открытые вопросы (Open Questions)

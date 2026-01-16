@@ -1,7 +1,7 @@
 """Модуль загрузки и предобработки данных."""
 from pathlib import Path
-from typing import Optional
 from datetime import datetime
+from typing import Sequence
 
 import polars as pl
 from loguru import logger
@@ -74,7 +74,7 @@ def load_excel_to_polars(
                     logger.debug(f"Конвертация '{col}': object → string")
                     df_pandas[col] = df_pandas[col].astype(str).replace('nan', None)
     
-    logger.debug(f"Конвертация Pandas → Polars...")
+    logger.debug("Конвертация Pandas → Polars...")
     df = pl.from_pandas(df_pandas)
     
     logger.info(f"Загружено: {len(df):,} строк × {len(df.columns)} колонок")
@@ -141,11 +141,17 @@ def convert_margin_percent(df: pl.DataFrame) -> pl.DataFrame:
     
     # Если нет колонок для проверки, просто возвращаем (или используем эвристику)
     missing_cols = []
-    if br.COL_REVENUE not in df.columns: missing_cols.append(br.COL_REVENUE)
-    if br.COL_COST not in df.columns: missing_cols.append(br.COL_COST)
+    if br.COL_REVENUE not in df.columns:
+        missing_cols.append(br.COL_REVENUE)
+    if br.COL_COST not in df.columns:
+        missing_cols.append(br.COL_COST)
     
     if missing_cols:
-        logger.warning(f"⚠️ Не хватает колонок для сверки маржи: {missing_cols}. Пропускаем умный детект. Доступные колонки: {df.columns}")
+        logger.warning(
+            "⚠️ Не хватает колонок для сверки маржи: %s. Пропускаем умный детект. Доступные колонки: %s",
+            missing_cols,
+            df.columns,
+        )
         return df
 
     try:
@@ -164,10 +170,10 @@ def convert_margin_percent(df: pl.DataFrame) -> pl.DataFrame:
             .sample(n=min(100, len(df)), seed=42) # До 100 строк
         )
         
-        logger.info(f"🔎 Выборка для анализа маржи: {len(sample)} строк")
+        logger.info("🔎 Выборка для анализа маржи: %d строк", len(sample))
         
         if len(sample) < 5:
-            logger.warning(f"⚠️ Слишком мало данных для сверки маржи: {len(sample)} строк. Пропускаю.")
+            logger.warning("⚠️ Слишком мало данных для сверки маржи: %d строк. Пропускаю.", len(sample))
             return df
             
         # 3. Считаем варианты
@@ -178,26 +184,239 @@ def convert_margin_percent(df: pl.DataFrame) -> pl.DataFrame:
         calc_pct = (rev - cost) / rev * 100
         
         # Печатаем пример для отладки
-        logger.info(f"Пример данных:\nRev: {rev[0]}\nCost: {cost[0]}\nOrig Margin: {orig[0]}\nCalc Margin %: {calc_pct[0]}")
+        logger.info(
+            "Пример данных:\nRev: %s\nCost: %s\nOrig Margin: %s\nCalc Margin %%: %s",
+            rev[0],
+            cost[0],
+            orig[0],
+            calc_pct[0],
+        )
         
         mae_if_percent = (orig - calc_pct).abs().mean()
         mae_if_ratio = (orig * 100 - calc_pct).abs().mean()
         
-        logger.info(f"📊 Результаты анализа формата маржи: MAE_if_percent={mae_if_percent:.4f}, MAE_if_ratio={mae_if_ratio:.4f}")
-        
+        logger.info(
+            "📊 Результаты анализа формата маржи: MAE_if_percent=%.4f, MAE_if_ratio=%.4f",
+            mae_if_percent,
+            mae_if_ratio,
+        )
+
         if mae_if_ratio < mae_if_percent:
-            logger.warning(f"💡 ОБНАРУЖЕНЫ ДОЛИ (0.XX)! Конвертирую в ПРОЦЕНТЫ (умножаю на 100).")
+            logger.warning("💡 ОБНАРУЖЕНЫ ДОЛИ (0.XX)! Конвертирую в ПРОЦЕНТЫ (умножаю на 100).")
             df = df.with_columns([
                 (pl.col(br.COL_MARGIN_PCT) * 100).alias(br.COL_MARGIN_PCT)
             ])
         else:
-            logger.info(f"✅ Данные уже в ПРОЦЕНТАХ (XX.X). Оставляю как есть.")
+            logger.info("✅ Данные уже в ПРОЦЕНТАХ (XX.X). Оставляю как есть.")
             
     except Exception as e:
         logger.error(f"❌ Ошибка при умной конвертации маржи: {e}")
         import traceback
         logger.error(traceback.format_exc())
         
+    return df
+
+
+def _log_dataframe_preview(df: pl.DataFrame, stage: str) -> None:
+    """Логирует колонки и несколько строк для прозрачности обработки."""
+    logger.debug(f"[{stage}] Колонки: {df.columns}")
+    preview = df.head(5)
+    if preview.height > 0:
+        logger.debug("[%s] Превью данных:\n%s", stage, preview.to_pandas().to_string(index=False))
+
+
+def _normalize_flag_name(column: str) -> str:
+    """Приводит имя колонки к безопасному формату для служебных флагов."""
+    return (
+        column.strip()
+        .lower()
+        .replace(" ", "_")
+        .replace("/", "_")
+        .replace("%", "pct")
+    )
+
+
+def clean_numeric_columns(df: pl.DataFrame, columns: Sequence[str]) -> pl.DataFrame:
+    """Очищает и конвертирует числовые колонки в float64."""
+    expressions: list[pl.Expr] = []
+    for column in columns:
+        if column not in df.columns:
+            continue
+        expressions.append(
+            pl.col(column)
+            .cast(pl.Utf8)
+            .str.replace_all(r"\s+", "")
+            .str.replace_all("\u00A0", "")
+            .str.replace_all(",", ".")
+            .replace("", None)
+            .cast(pl.Float64, strict=False)
+            .alias(column)
+        )
+    if expressions:
+        df = df.with_columns(expressions)
+    return df
+
+
+def flag_zero_vs_missing(df: pl.DataFrame, columns: Sequence[str]) -> pl.DataFrame:
+    """Добавляет флаги реальных нулей и пропусков для контроля качества."""
+    stats = []
+    expressions: list[pl.Expr] = []
+    for column in columns:
+        if column not in df.columns:
+            continue
+        zero_col = f"is_zero_{_normalize_flag_name(column)}"
+        miss_col = f"is_missing_{_normalize_flag_name(column)}"
+        zero_expr = ((pl.col(column) == 0) & pl.col(column).is_not_null()).alias(zero_col)
+        miss_expr = pl.col(column).is_null().alias(miss_col)
+        expressions.extend([zero_expr, miss_expr])
+    if expressions:
+        df = df.with_columns(expressions)
+        for column in columns:
+            zero_col = f"is_zero_{_normalize_flag_name(column)}"
+            miss_col = f"is_missing_{_normalize_flag_name(column)}"
+            if zero_col not in df.columns or miss_col not in df.columns:
+                continue
+            zero_count = int(df.select(pl.col(zero_col).sum()).item())
+            miss_count = int(df.select(pl.col(miss_col).sum()).item())
+            total = max(df.height, 1)
+            stats.append(
+                (
+                    column,
+                    zero_count,
+                    miss_count,
+                    zero_count / total * 100,
+                    miss_count / total * 100,
+                )
+            )
+    for column, zeros, missing, zero_pct, miss_pct in stats:
+        if zeros or missing:
+            logger.info(
+                "Колонка '%s': нули=%d (%.2f%%), пропуски=%d (%.2f%%)",
+                column,
+                zeros,
+                zero_pct,
+                missing,
+                miss_pct,
+            )
+    return df
+
+
+def log_negative_revenue(df: pl.DataFrame) -> pl.DataFrame:
+    """Логирует строки с отрицательной выручкой."""
+    if br.COL_REVENUE in df.columns and br.REVENUE_WARNING_NEGATIVE:
+        negative = df.filter(pl.col(br.COL_REVENUE) < 0)
+        if negative.height > 0:
+            total_negative = float(negative[br.COL_REVENUE].sum())
+            logger.warning(
+                "Отрицательная выручка: %d строк, сумма=%.2f",
+                negative.height,
+                total_negative,
+            )
+    return df
+
+
+def handle_negative_costs(df: pl.DataFrame) -> pl.DataFrame:
+    """Заменяет отрицательные затраты на 0 и логирует проблему."""
+    if br.COL_COST not in df.columns:
+        return df
+    negative_mask = pl.col(br.COL_COST) < br.COST_MIN_VALID
+    negative_rows = df.filter(negative_mask)
+    if negative_rows.height > 0:
+        total_cost = float(negative_rows[br.COL_COST].sum())
+        logger.error(
+            "Отрицательные затраты: %d строк, сумма=%.2f. Заменяю на %.2f",
+            negative_rows.height,
+            total_cost,
+            br.COST_REPLACE_NEGATIVE_WITH,
+        )
+        df = df.with_columns(
+            pl.when(negative_mask)
+            .then(br.COST_REPLACE_NEGATIVE_WITH)
+            .otherwise(pl.col(br.COL_COST))
+            .alias(br.COL_COST)
+        )
+    return df
+
+
+def validate_margin_values(df: pl.DataFrame) -> pl.DataFrame:
+    """Проверяет соответствие маржи формуле revenue - cost."""
+    required = {br.COL_REVENUE, br.COL_COST, br.COL_MARGIN_RUB}
+    if not required.issubset(df.columns):
+        return df
+    diff = (pl.col(br.COL_REVENUE) - pl.col(br.COL_COST) - pl.col(br.COL_MARGIN_RUB)).abs()
+    mismatch = df.filter(diff > br.MARGIN_TOLERANCE_RUB)
+    if mismatch.height > 0:
+        logger.error(
+            "Маржа не сходится в %d строках (допуск %.2f)",
+            mismatch.height,
+            br.MARGIN_TOLERANCE_RUB,
+        )
+    return df
+
+
+def aggregate_duplicates(df: pl.DataFrame) -> pl.DataFrame:
+    """Агрегирует дубликаты по ключу и логирует статистику."""
+    missing_keys = [col for col in br.KEY_COLS_DUPLICATES if col not in df.columns]
+    if missing_keys:
+        logger.warning("Невозможно проверить дубликаты — отсутствуют колонки: %s", missing_keys)
+        return df
+
+    key_cols = list(br.KEY_COLS_DUPLICATES)
+    counts_df = (
+        df.group_by(key_cols)
+        .len()
+        .rename({"len": "_group_size"})
+    )
+    df_with_counts = df.join(counts_df, on=key_cols, how="left")
+    duplicate_groups = df_with_counts.filter(pl.col("_group_size") > 1)
+    duplicates_revenue = 0.0
+    duplicate_rows = 0
+    if duplicate_groups.height > 0:
+        duplicate_rows = int((duplicate_groups["_group_size"] - 1).sum())
+        if br.COL_REVENUE in duplicate_groups.columns:
+            duplicates_revenue = float(duplicate_groups[br.COL_REVENUE].sum())
+
+    aggregations: list[pl.Expr] = [pl.len().alias("_group_size")]
+    for column in df.columns:
+        if column in br.KEY_COLS_DUPLICATES:
+            continue
+        if column in br.FINANCIAL_COLS:
+            aggregations.append(pl.col(column).sum().alias(column))
+        else:
+            aggregations.append(pl.col(column).first().alias(column))
+
+    df_grouped = df.group_by(list(br.KEY_COLS_DUPLICATES), maintain_order=True).agg(aggregations)
+    if "_group_size" in df_grouped.columns:
+        df_grouped = df_grouped.drop("_group_size")
+
+    if duplicate_rows > 0:
+        log_level = logger.critical if duplicates_revenue > br.DUPLICATES_LOG_THRESHOLD else logger.warning
+        log_level(
+            "Обнаружены дубликаты: %d строк, доп. выручка %.2f",
+            duplicate_rows,
+            duplicates_revenue,
+        )
+
+    removed = df.height - df_grouped.height
+    if removed > 0:
+        logger.info("После агрегирования дубликатов осталось %d строк (было %d)", df_grouped.height, df.height)
+
+    return df_grouped
+
+
+def detect_phantom_channels(df: pl.DataFrame) -> pl.DataFrame:
+    """Логирует фантомные каналы (выручка == 0, затраты > 0)."""
+    if br.COL_REVENUE not in df.columns or br.COL_COST not in df.columns:
+        return df
+    phantom_mask = (
+        (pl.col(br.COL_REVENUE) == br.PHANTOM_REVENUE_THRESHOLD)
+        & (pl.col(br.COL_COST) > br.PHANTOM_COST_THRESHOLD)
+        & pl.col(br.COL_COST).is_not_null()
+    )
+    phantom_df = df.filter(phantom_mask)
+    if phantom_df.height > 0:
+        loss = float(phantom_df[br.COL_COST].sum())
+        logger.warning("Фантомные каналы: %d строк, суммарный убыток %.2f", phantom_df.height, loss)
     return df
 
 
@@ -211,13 +430,22 @@ def preprocess_data(df: pl.DataFrame) -> pl.DataFrame:
         Обработанный DataFrame
     """
     logger.info("Предобработка данных...")
-    
-    # Стандартизация колонок
+    _log_dataframe_preview(df, stage="raw")
+
     df = standardize_columns(df)
-    
-    # Конвертация маржи
     df = convert_margin_percent(df)
-    
+    df = clean_numeric_columns(
+        df,
+        columns=(br.COL_REVENUE, br.COL_COST, br.COL_MARGIN_RUB, br.COL_MARGIN_PCT),
+    )
+    df = flag_zero_vs_missing(df, columns=(br.COL_REVENUE, br.COL_COST, br.COL_MARGIN_RUB))
+    df = log_negative_revenue(df)
+    df = handle_negative_costs(df)
+    df = validate_margin_values(df)
+    df = aggregate_duplicates(df)
+    df = detect_phantom_channels(df)
+
+    _log_dataframe_preview(df, stage="preprocessed")
     logger.info("Предобработка завершена")
     
     return df

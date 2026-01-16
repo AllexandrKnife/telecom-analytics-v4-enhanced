@@ -284,5 +284,347 @@ GROUP BY DATE_TRUNC('month', "date_calendar")
 ORDER BY month;
 
 -- ============================================================================
+CREATE OR REPLACE VIEW v_channels_enriched AS
+WITH channel_base AS (
+    SELECT
+        "Контракт" AS contract,
+        "Канал" AS channel,
+        ANY_VALUE("Наименование клиента") AS client,
+        ANY_VALUE("Сегмент") AS segment,
+        ANY_VALUE("ФИО Sales Manage") AS manager_name,
+        -- Приоритетный выбор регионов: предпочитаем валидные значения (не NULL/пусто/дефис)
+        COALESCE(
+            MAX(CASE WHEN "Регион затрат" IS NOT NULL AND TRIM("Регион затрат") NOT IN ('', '-') THEN "Регион затрат" END),
+            ANY_VALUE("Регион затрат")
+        ) AS cost_region,
+        COALESCE(
+            MAX(CASE WHEN "Филиал затрат" IS NOT NULL AND TRIM("Филиал затрат") NOT IN ('', '-') THEN "Филиал затрат" END),
+            ANY_VALUE("Филиал затрат")
+        ) AS cost_branch,
+        COALESCE(
+            MAX(CASE WHEN "Регион выручки" IS NOT NULL AND TRIM("Регион выручки") NOT IN ('', '-') THEN "Регион выручки" END),
+            ANY_VALUE("Регион выручки")
+        ) AS revenue_region,
+        COALESCE(
+            MAX(CASE WHEN "Филиал выручки" IS NOT NULL AND TRIM("Филиал выручки") NOT IN ('', '-') THEN "Филиал выручки" END),
+            ANY_VALUE("Филиал выручки")
+        ) AS revenue_branch,
+        ANY_VALUE("Тип Сервиса") AS service_type,
+        ANY_VALUE("Тип ресурса") AS resource_type,
+        ANY_VALUE("Поставщик (наименование НФС)") AS supplier_name,
+        AVG("Стоимость аренды 1C") AS rent_avg,
+        MAX("Стоимость аренды 1C") AS rent_max,
+        SUM("Выручка") AS total_revenue,
+        SUM("Затраты") AS total_cost,
+        -- КРИТИЧНО: Пересчитываем маржу как Revenue - Cost, т.к. колонка "Маржа" из Excel несовместима после изменения маппинга
+        (SUM("Выручка") - SUM("Затраты")) AS total_margin,
+        AVG("Маржа %") AS avg_margin_pct,
+        COUNT(*) AS row_count,
+        COUNT(DISTINCT DATE_TRUNC('month', "date_calendar")) AS months_in_data,
+        -- Для loss_amount также пересчитываем через выручку и затраты
+        SUM(CASE WHEN ("Выручка" - "Затраты") < 0 THEN ABS("Выручка" - "Затраты") ELSE 0 END) AS loss_amount,
+        BOOL_OR(("Выручка" - "Затраты") < 0) AS has_negative_margin,
+        BOOL_OR("Выручка" = 0 AND "Затраты" > 0) AS is_phantom
+    FROM raw_data
+    GROUP BY "Контракт", "Канал"
+), rent_windows AS (
+    SELECT
+        cb.*,
+        quantile_cont(rent_avg, 0.5) OVER (PARTITION BY cost_branch, service_type) AS rent_group_median,
+        quantile_cont(rent_avg, 0.75) OVER (PARTITION BY cost_branch, service_type) AS rent_group_q3,
+        quantile_cont(rent_avg, 0.25) OVER (PARTITION BY cost_branch, service_type) AS rent_group_q1
+    FROM channel_base cb
+)
+SELECT
+    *,
+    (rent_group_q3 - rent_group_q1) AS rent_group_iqr,
+    (rent_group_q3 + (rent_group_q3 - rent_group_q1) * 1.5) AS rent_group_upper,
+    CASE
+        WHEN rent_group_q3 IS NULL OR rent_group_q1 IS NULL THEN FALSE
+        WHEN rent_avg > (rent_group_q3 + (rent_group_q3 - rent_group_q1) * 1.5) THEN TRUE
+        ELSE FALSE
+    END AS rent_anomaly_flag,
+    GREATEST(rent_avg - COALESCE(rent_group_median, rent_avg), 0) AS rent_savings_month,
+    GREATEST(rent_avg - COALESCE(rent_group_median, rent_avg), 0) * 12 AS rent_savings_year,
+    CASE
+        WHEN rent_group_median IS NULL OR rent_group_median = 0 THEN NULL
+        ELSE rent_avg / rent_group_median
+    END AS rent_deviation_ratio,
+    -- Межрегиональность: оба региона валидны (не NULL/пусто/дефис) И различны (как в v3)
+    CASE
+        WHEN cost_region IS NOT NULL AND revenue_region IS NOT NULL
+            AND TRIM(cost_region) != '' AND TRIM(revenue_region) != ''
+            AND TRIM(cost_region) != '-' AND TRIM(revenue_region) != '-'
+            AND cost_region != revenue_region
+        THEN TRUE
+        ELSE FALSE
+    END AS is_interregional,
+    -- Межфилиальность: оба филиала валидны (не NULL/пусто/дефис) И различны (как в v3)
+    CASE
+        WHEN cost_branch IS NOT NULL AND revenue_branch IS NOT NULL
+            AND TRIM(cost_branch) != '' AND TRIM(revenue_branch) != ''
+            AND TRIM(cost_branch) != '-' AND TRIM(revenue_branch) != '-'
+            AND cost_branch != revenue_branch
+        THEN TRUE
+        ELSE FALSE
+    END AS is_interbranch
+FROM rent_windows;
+
+CREATE OR REPLACE VIEW v_contracts_summary AS
+WITH contract_base AS (
+    SELECT
+        "Контракт" AS contract,
+        ANY_VALUE("Наименование клиента") AS client,
+        ANY_VALUE("Сегмент") AS segment,
+        ANY_VALUE("ФИО Sales Manage") AS manager_name,
+        -- Приоритетный выбор регионов: предпочитаем валидные значения (не NULL/пусто/дефис)
+        COALESCE(
+            MAX(CASE WHEN "Регион затрат" IS NOT NULL AND TRIM("Регион затрат") NOT IN ('', '-') THEN "Регион затрат" END),
+            ANY_VALUE("Регион затрат")
+        ) AS cost_region,
+        COALESCE(
+            MAX(CASE WHEN "Филиал затрат" IS NOT NULL AND TRIM("Филиал затрат") NOT IN ('', '-') THEN "Филиал затрат" END),
+            ANY_VALUE("Филиал затрат")
+        ) AS cost_branch,
+        COALESCE(
+            MAX(CASE WHEN "Регион выручки" IS NOT NULL AND TRIM("Регион выручки") NOT IN ('', '-') THEN "Регион выручки" END),
+            ANY_VALUE("Регион выручки")
+        ) AS revenue_region,
+        COALESCE(
+            MAX(CASE WHEN "Филиал выручки" IS NOT NULL AND TRIM("Филиал выручки") NOT IN ('', '-') THEN "Филиал выручки" END),
+            ANY_VALUE("Филиал выручки")
+        ) AS revenue_branch,
+        SUM("Выручка") AS total_revenue,
+        SUM("Затраты") AS total_cost,
+        -- КРИТИЧНО: Пересчитываем маржу как Revenue - Cost
+        (SUM("Выручка") - SUM("Затраты")) AS total_margin,
+        AVG("Маржа %") AS avg_margin_pct,
+        COUNT(DISTINCT "Канал") AS channel_count,
+        COUNT(DISTINCT DATE_TRUNC('month', "date_calendar")) AS active_months,
+        BOOL_OR(("Выручка" - "Затраты") < 0) AS has_negative_margin,
+        BOOL_OR("Выручка" = 0 AND "Затраты" > 0) AS has_phantom
+    FROM raw_data
+    GROUP BY "Контракт"
+), channel_summary AS (
+    SELECT
+        contract,
+        SUM(CASE WHEN has_negative_margin THEN 1 ELSE 0 END) AS loss_channels,
+        SUM(CASE WHEN has_negative_margin THEN 0 ELSE 1 END) AS profit_channels,
+        SUM(CASE WHEN rent_anomaly_flag THEN 1 ELSE 0 END) AS rent_anomaly_channels,
+        SUM(CASE WHEN rent_anomaly_flag THEN rent_savings_year ELSE 0 END) AS rent_savings_year,
+        SUM(CASE WHEN has_negative_margin AND NOT rent_anomaly_flag THEN 1 ELSE 0 END) AS other_anomaly_channels,
+        -- Для листа 04: количество УБЫТОЧНЫХ межрегиональных и межфилиальных каналов
+        SUM(CASE WHEN has_negative_margin AND is_interregional THEN 1 ELSE 0 END) AS interregional_count,
+        SUM(CASE WHEN has_negative_margin AND is_interbranch THEN 1 ELSE 0 END) AS interbranch_count,
+        -- Суммарный убыток по убыточным каналам
+        SUM(CASE WHEN has_negative_margin THEN ABS(total_margin) ELSE 0 END) AS total_loss
+    FROM v_channels_enriched
+    GROUP BY contract
+)
+SELECT
+    cb.contract,
+    cb.client,
+    cb.segment,
+    cb.manager_name,
+    cb.cost_region,
+    cb.cost_branch,
+    cb.revenue_region,
+    cb.revenue_branch,
+    cb.total_revenue,
+    cb.total_cost,
+    cb.total_margin,
+    cb.avg_margin_pct,
+    cb.channel_count,
+    cb.active_months,
+    -- Межрегиональность: оба региона валидны И различны (как в v3)
+    CASE
+        WHEN cb.cost_region IS NOT NULL AND cb.revenue_region IS NOT NULL
+            AND TRIM(cb.cost_region) != '' AND TRIM(cb.revenue_region) != ''
+            AND TRIM(cb.cost_region) != '-' AND TRIM(cb.revenue_region) != '-'
+            AND cb.cost_region != cb.revenue_region
+        THEN TRUE
+        ELSE FALSE
+    END AS is_interregional,
+    -- Межфилиальность: оба филиала валидны И различны (как в v3)
+    CASE
+        WHEN cb.cost_branch IS NOT NULL AND cb.revenue_branch IS NOT NULL
+            AND TRIM(cb.cost_branch) != '' AND TRIM(cb.revenue_branch) != ''
+            AND TRIM(cb.cost_branch) != '-' AND TRIM(cb.revenue_branch) != '-'
+            AND cb.cost_branch != cb.revenue_branch
+        THEN TRUE
+        ELSE FALSE
+    END AS is_interbranch,
+    cb.has_negative_margin,
+    cb.has_phantom,
+    cs.loss_channels AS negative_channels,
+    COALESCE(cs.profit_channels, 0) AS positive_channels,
+    COALESCE(cs.rent_anomaly_channels, 0) AS rent_anomaly_channels,
+    COALESCE(cs.other_anomaly_channels, 0) AS other_anomaly_channels,
+    COALESCE(cs.rent_savings_year, 0) AS rent_savings_year,
+    -- Для листа 04: межрегиональные/межфилиальные каналы и суммарный убыток
+    COALESCE(cs.interregional_count, 0) AS interregional_count,
+    COALESCE(cs.interbranch_count, 0) AS interbranch_count,
+    COALESCE(cs.total_loss, 0) AS total_loss,
+    CASE
+        WHEN cb.total_margin < 0 THEN 'Убыточный контракт (маржа ' || ROUND(cb.avg_margin_pct, 1) || '%)'
+        WHEN COALESCE(cs.rent_anomaly_channels, 0) > 0 THEN 'Высокая аренда в ' || cs.rent_anomaly_channels || ' каналах'
+        WHEN cb.avg_margin_pct < 10 THEN 'Низкая маржа (' || ROUND(cb.avg_margin_pct, 1) || '%)'
+        ELSE 'Нетипичная структура каналов'
+    END AS anomaly_reason,
+    ROUND(cb.avg_margin_pct, 2) AS contract_ml_score,
+    CASE
+        WHEN cb.total_margin < 0 THEN 'Убыточный'
+        WHEN cb.avg_margin_pct < 10 THEN 'Низкомаржинальный'
+        ELSE 'Прибыльный'
+    END AS contract_status
+FROM contract_base cb
+LEFT JOIN channel_summary cs ON cb.contract = cs.contract;
+
+CREATE OR REPLACE VIEW v_anomalous_contracts AS
+SELECT *
+FROM v_contracts_summary
+WHERE has_negative_margin;
+
+CREATE OR REPLACE VIEW v_contract_channels_detail AS
+WITH channel_data AS (
+    SELECT
+        contract,
+        channel,
+        client,
+        segment,
+        manager_name,
+        cost_region,
+        cost_branch,
+        revenue_region,
+        revenue_branch,
+        service_type,
+        resource_type,
+        supplier_name,
+        row_count,
+        months_in_data,
+        total_revenue,
+        total_cost,
+        total_margin,
+        avg_margin_pct,
+        loss_amount,
+        rent_avg,
+        rent_max,
+        rent_group_median,
+        rent_group_q1,
+        rent_group_q3,
+        rent_group_iqr,
+        rent_group_upper,
+        rent_deviation_ratio,
+        rent_savings_month,
+        rent_savings_year,
+        has_negative_margin AS is_negative_margin,
+        is_phantom,
+        is_interregional,
+        is_interbranch,
+        rent_anomaly_flag,
+        CASE
+            WHEN rent_anomaly_flag THEN 'Аренда выше медианы'
+            WHEN has_negative_margin THEN 'Отрицательная маржа'
+            ELSE NULL
+        END AS anomaly_reason
+    FROM v_channels_enriched
+), contract_totals AS (
+    SELECT
+        contract,
+        SUM(total_revenue) AS contract_total_revenue
+    FROM v_channels_enriched
+    GROUP BY contract
+)
+SELECT
+    cd.contract,
+    cd.channel,
+    cd.client,
+    cd.segment,
+    cd.manager_name,
+    cd.cost_region,
+    cd.cost_branch,
+    cd.revenue_region,
+    cd.revenue_branch,
+    cd.service_type,
+    cd.resource_type,
+    cd.supplier_name,
+    cd.row_count,
+    cd.months_in_data,
+    cd.total_revenue AS channel_revenue,
+    cd.total_cost,
+    cd.total_margin,
+    cd.avg_margin_pct,
+    cd.loss_amount,
+    cd.rent_avg,
+    cd.rent_max,
+    cd.rent_group_median,
+    cd.rent_group_q1,
+    cd.rent_group_q3,
+    cd.rent_group_iqr,
+    cd.rent_group_upper,
+    cd.rent_deviation_ratio,
+    cd.rent_savings_month,
+    cd.rent_savings_year,
+    cd.is_negative_margin,
+    cd.is_phantom,
+    cd.is_interregional,
+    cd.rent_anomaly_flag,
+    cd.anomaly_reason,
+    ct.contract_total_revenue,
+    CASE WHEN ct.contract_total_revenue > 0 THEN (cd.total_revenue / ct.contract_total_revenue) * 100 ELSE 0 END AS channel_revenue_share
+FROM channel_data cd
+LEFT JOIN contract_totals ct ON cd.contract = ct.contract;
+
+CREATE OR REPLACE VIEW v_anomalous_channels AS
+SELECT *
+FROM v_contract_channels_detail
+WHERE rent_anomaly_flag
+   OR is_negative_margin
+   OR is_phantom
+   OR is_interregional
+   OR avg_margin_pct < 5;
+
+-- ============================================================================
+-- 9. ВАЛИДАЦИЯ КАЧЕСТВА ДАННЫХ
+-- ============================================================================
+
+CREATE OR REPLACE VIEW v_quality_metrics AS
+WITH base AS (
+    SELECT
+        SUM(CASE WHEN "is_zero_выручка" THEN 1 ELSE 0 END)    AS revenue_zero,
+        SUM(CASE WHEN "is_missing_выручка" THEN 1 ELSE 0 END) AS revenue_missing,
+        SUM(CASE WHEN "is_zero_затраты" THEN 1 ELSE 0 END)    AS cost_zero,
+        SUM(CASE WHEN "is_missing_затраты" THEN 1 ELSE 0 END) AS cost_missing,
+        SUM(CASE WHEN "is_zero_маржа" THEN 1 ELSE 0 END)      AS margin_zero,
+        SUM(CASE WHEN "is_missing_маржа" THEN 1 ELSE 0 END)   AS margin_missing,
+        SUM(CASE WHEN "Выручка" < 0 THEN 1 ELSE 0 END)        AS negative_revenue_count,
+        SUM(CASE WHEN "Затраты" < 0 THEN 1 ELSE 0 END)        AS negative_cost_count,
+        SUM(CASE WHEN "Затраты" < 0 THEN "Затраты" ELSE 0 END) AS negative_cost_amount,
+        SUM(CASE WHEN ABS(("Выручка" - "Затраты") - "Маржа") > 0.01 THEN 1 ELSE 0 END) AS margin_mismatch_count
+    FROM raw_data
+), duplicates AS (
+    SELECT
+        COALESCE(COUNT(*), 0) AS duplicate_groups,
+        COALESCE(SUM(total_revenue), 0.0) AS duplicate_revenue
+    FROM v_duplicates
+), phantom AS (
+    SELECT
+        COALESCE(phantom_count, 0) AS phantom_count,
+        COALESCE(total_loss, 0.0)  AS phantom_loss
+    FROM v_phantom_stats
+)
+SELECT 'Нули (Выручка)' AS metric, revenue_zero AS issue_count, 0.0 AS issue_amount FROM base
+UNION ALL SELECT 'Пропуски (Выручка)', revenue_missing, 0.0 FROM base
+UNION ALL SELECT 'Нули (Затраты)', cost_zero, 0.0 FROM base
+UNION ALL SELECT 'Пропуски (Затраты)', cost_missing, 0.0 FROM base
+UNION ALL SELECT 'Нули (Маржа)', margin_zero, 0.0 FROM base
+UNION ALL SELECT 'Пропуски (Маржа)', margin_missing, 0.0 FROM base
+UNION ALL SELECT 'Отрицательная выручка', negative_revenue_count, 0.0 FROM base
+UNION ALL SELECT 'Отрицательные затраты', negative_cost_count, negative_cost_amount FROM base
+UNION ALL SELECT 'Несоответствие маржи', margin_mismatch_count, 0.0 FROM base
+UNION ALL SELECT 'Дубликаты (группы)', duplicate_groups, duplicate_revenue FROM duplicates
+UNION ALL SELECT 'Фантомные каналы', phantom_count, phantom_loss FROM phantom;
+
+-- ============================================================================
 -- КОНЕЦ ФАЙЛА
 -- ============================================================================

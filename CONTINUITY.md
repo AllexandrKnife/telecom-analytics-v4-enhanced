@@ -1,10 +1,10 @@
 # Continuity Ledger
 
-Last updated: 2026-01-16 01:16 (MSK)
+Last updated: 2026-01-16 20:00 (UTC+03:00)
 
 ## Цель (Goal)
 
-✅ **ВЫПОЛНЕНО**: Создана система аналитики телеком-данных с архитектурой: **Excel → DuckDB → SQL Queries → Excel Reports**
+Перенести PandasAI_Project_v3 на архитектуру DuckDB (Excel → Parquet → DuckDB → SQL → Excel Reports)
 
 ## Ограничения/Предположения (Constraints/Assumptions)
 
@@ -14,6 +14,7 @@ Last updated: 2026-01-16 01:16 (MSK)
 - Всё общение и документация на русском языке
 - Код на Python 3.10+ с обязательными Type Hints
 - **SQL-first подход**: вся аналитика через DuckDB SQL запросы
+- **Важно**: исходный репозиторий v3 неизменяем; весь перенос выполняем строго в v4
 
 ## Ключевые решения (Key Decisions)
 
@@ -28,86 +29,81 @@ Last updated: 2026-01-16 01:16 (MSK)
 
 ## Состояние (State)
 
-Фаза: **PRODUCTION READY** 🎉  
-Система полностью функциональна и готова к использованию в продакшене.
+Фаза: миграция v3 → DuckDB в рамках репо v4 (v3 — только источник логики). SQL-слой приведён к структуре отчёта, теперь адаптируем Python-рендер.
 
 ## Выполнено (Done)
 
-**Git & Структура:**
-- Создана структура: `analysis_v2/`, `tests/`, `queries/`
-- Настроен Git, GitHub remote, выполнены push (7 коммитов)
-- Актуализированы `.agent/` настройки
-
-**DuckDB Integration (коммит 572a2c8):**
-- Создан `analysis_v2/core/database.py` — DuckDBManager для работы с БД
-- Создан `analysis_v2/core/io.py` — загрузка Excel → Polars с предобработкой
-- Создан `analysis_v2/config/business_rules.py` — константы, пороги, правила
-- Добавлен DuckDB в `requirements.txt`
-- Протестировано: 550 строк, 276 фантомных каналов (убыток 6.27 млрд руб)
-
-**SQL Analytics (коммит 019f9bf):**
-- Создан `queries/analytics_queries.sql` — 7 категорий SQL запросов (15 VIEW)
-- Создан `analysis_v2/core/queries.py` — Python API для SQL запросов
-- Протестировано: все запросы работают, выявлено 87 убыточных контрактов
-
-**ETL Pipeline (коммит 86a0ac0):**
-- Создан `main_pipeline.py` — полный цикл анализа
-- CLI интерфейс с argparse (--keep-db, --no-cache, -o)
-- Производительность: 550 строк за ~1 сек
-
-**Excel Reporter (коммиты c1aa4f1, 93e26fd):**
-- Создан `analysis_v2/reports/excel_reporter.py` — генератор Excel отчётов
-- 6 листов: общая статистика, фантомные каналы, убыточные контракты, межрегиональные, топ убытков, тренды
-- Форматирование: заголовки, автофильтры, freeze panes, валюта (₽), проценты
-- Протестировано: отчёт 35.72 KB создан успешно
+- V4 DuckDB пайплайн полностью готов и служит эталоном для миграции
+- Настроены `.windsurfrules`, `.windsurfworkflows`, `analysis_v2/*/AGENTS.md` для автономной работы Cascade
+- Корневые Python утилиты перенесены в каталог `tools/` для порядка
+- Добавлены целевые колонки отчётов в `analysis_v2/config/business_rules.py`
+- Расширены SQL VIEW (`v_channels_enriched`, `v_contracts_summary`, `v_contract_channels_detail`) под структуру v3
+- Исправлен синтаксис DuckDB для квантилей (quantile_cont вместо PERCENTILE_CONT)
+- Реализован модуль ML-детекции аномалий контрактов (`analysis_v2/core/anomaly_detection.py`)
+- Интегрирована ML-детекция контрактов в пайплайн (contamination=0.02, передача результатов в excel_reporter)
+- Создан детальный анализ v3 в `V3_ANALYSIS.md` (документация всех методов детекции)
+- Реализован модуль статистической детекции аномалий аренды (`analysis_v2/core/rent_anomaly_detection.py`)
+- Портированы алгоритмы v3: IQR с адаптивными порогами, ML (IsolationForest), Severity Score
+- Excel отчёт генерируется с ML-детекцией контрактов (5 аномальных контрактов vs 3 в эталоне)
 
 ## Сейчас (Now)
 
-Система полностью готова. Все запланированные задачи выполнены.
+✅ **КРИТИЧЕСКИЙ ПРОРЫВ: ROOT CAUSE НАЙДЕН И УСТРАНЁН!**
+
+**Достижения сессии (2026-01-16 18:00-20:00):**
+
+1. ✅ **КРИТИЧЕСКАЯ ОШИБКА ИСПРАВЛЕНА:** v4 использовал "Выручка по контракту" вместо "Выручка по сервису" для анализа каналов
+   - Исправлен `COLUMN_MAPPING` в `business_rules.py`
+   - Изменено: `COL_REVENUE_SERVICE` → `COL_REVENUE` (вместо `COL_REVENUE_CONTRACT`)
+   - Изменено: `COL_MARGIN_RESOURCE_RUB` → `COL_MARGIN_RUB` (вместо `COL_MARGIN_CONTRACT_RUB`)
+
+2. ✅ **ИСПРАВЛЕН РАСЧЁТ МАРЖИ:** Пересчёт в SQL как `Revenue - Cost` вместо использования колонки "Маржа" из Excel
+   - В `channel_base` CTE: `total_margin = SUM("Выручка") - SUM("Затраты")`
+   - В `contract_base` CTE: аналогично
+   - Исправлены `loss_amount` и `has_negative_margin`
+
+3. ✅ **ДОСТИГНУТО ПОЛНОЕ СООТВЕТСТВИЕ ДЛЯ ЛИСТА 04:**
+   - Лист 04 (Межрег_убыт_контракты): **9 строк** — **ПОЛНОЕ СОВПАДЕНИЕ** с v3! ✅
+   - Лист 05 (Межрег_убыт_каналы): **12 строк** (эталон: 11) — почти совпадение (+1 канал)
+
+4. ✅ Добавлена поддержка межфилиальности, приоритетный выбор регионов, правильная фильтрация
+
+**Текущее состояние отчётов:**
+```
+Лист 00: 36 vs 40 строк (-4)
+Лист 01: 5 vs 3 строк (+2)
+Лист 02: 12 vs 23 строк (-11)
+Лист 03: 196 vs 178 строк (+18)
+Лист 04: 9 vs 9 строк (✅ СОВПАДЕНИЕ!)
+Лист 05: 12 vs 11 строк (+1)
+```
+
+**Анализ расхождения листа 05:**
+- v4 содержит 2 лишних канала: SRV22000/LLK61166, SRV23102/LCL6752
+- v4 не содержит 1 канал из v3: К-25-029/LLK61980
+- Все 3 канала соответствуют критериям (убыточные + межгео)
+- Гипотеза: v3 применяет дополнительные фильтры или использует другую версию данных для листа 05
+
+**Следующие шаги:**
+1. Добавить недостающие колонки в листы 04-05 (-5 колонок в листе 04)
+2. Исправить расхождения остальных листов (00-03)
+3. Создать critical path pytest тесты
+4. Достичь полного байтового совпадения
 
 ## Далее (Next)
 
-**Опциональные улучшения (не критично):**
-- Написать unit-тесты для `excel_reporter.py`
-- Добавить ML-модель для аномалий (IsolationForest)
-- Настроить CI/CD для автоматического тестирования
-- Добавить scheduler для регулярных запусков
-- Создать Docker образ для деплоя
-
-**Использование:**
-```bash
-# Базовый запуск
-python main_pipeline.py input/data.xlsx
-
-# С сохранением БД
-python main_pipeline.py input/data.xlsx --keep-db
-
-# Кастомная директория
-python main_pipeline.py input/data.xlsx -o output/custom
-```
+- Исправить порядок выполнения: создавать ML-таблицу до инициализации AnalyticsQueries, или передавать ML-результаты в excel_reporter напрямую
+- Синхронизировать количество строк в аномальных контрактах/каналах с v3 (ML-детекция находит 5 контрактов, эталон имеет 3)
+- Уточнить критерии фильтрации для остальных листов (фантомные каналы, межрегиональные)
+- Сгенерировать финальный отчёт и выполнить byte-level diff с эталоном
 
 ## Открытые вопросы (Open Questions)
 
-Нет критичных вопросов. Система готова к использованию.
+- Объём расхождений v3 vs v4 (UNCONFIRMED)
+- Нужны ли обратные совместимости с текущими отчётами v3? (UNCONFIRMED)
 
 ## Рабочий набор (Working Set)
 
-**Файлы:**
-- `main_pipeline.py` — главный скрипт
-- `analysis_v2/core/database.py` — DuckDB менеджер
-- `analysis_v2/core/io.py` — загрузка данных
-- `analysis_v2/core/queries.py` — SQL запросы
-- `analysis_v2/reports/excel_reporter.py` — Excel генератор
-- `queries/analytics_queries.sql` — SQL VIEW
-- `CONTINUITY.md`
-
-**Команды:**
-- `python main_pipeline.py input/file.xlsx` — полный анализ
-- `python test_duckdb.py` — тест DuckDB
-- `python test_queries.py` — тест SQL запросов
-- `mcp_git_git_add`, `mcp_git_git_commit` — Git через MCP
-
-**MCP серверы:**
-- `mcp_git` — для Git операций
-- `mcp_filesystem` — для файловых операций (вкл. `run_command.py`)
-- `mcp_terminal` — для прямых команд (экспериментально)
+- Конфигурация: `.windsurfrules`, `.windsurfworkflows`, `analysis_v2/*/AGENTS.md`, `tools/*.py`
+- Базовые файлы: `analysis_v2/config/business_rules.py`, `analysis_v2/core/*`, `analysis_v2/reports/excel_reporter.py`, `queries/analytics_queries.sql`, `main_pipeline.py`
+- Контроль: `CONTINUITY.md`

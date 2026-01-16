@@ -1,0 +1,13 @@
+{
+  "source_file": "C:\\Users\\dkolchin\\Desktop\\MyWork\\PandasAI_Project_v3\\output\\v2\\analysis_report_20260115_234218.xlsx",
+  "total_rows": 530,
+  "00_качество_данных_rows": 40,
+  "01_аномальные_контракты_rows": 3,
+  "02_аномальные_каналы_rows": 23,
+  "03_фантомные_каналы_rows": 178,
+  "04_межрег_убыт_контракты_rows": 9,
+  "05_межрег_убыт_каналы_rows": 11,
+  "phantom_total_cost": 2313905099.0,
+  "anomalous_contracts_revenue": 837200086.0,
+  "anomalous_contracts_cost": 524322173.0
+}

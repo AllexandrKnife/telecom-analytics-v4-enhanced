@@ -158,7 +158,7 @@ def run_full_analysis(
         logger.info("ЭТАП 2.5: ML-ДЕТЕКЦИЯ АНОМАЛИЙ КОНТРАКТОВ")
         logger.info("=" * 80)
         
-        from analysis_v2.core.anomaly_detection import detect_contract_anomalies
+        from analysis_v2.ml.anomaly_detection import detect_contract_anomalies
         
         contracts_summary = queries.get_contracts_summary()
         if not contracts_summary.empty:
@@ -173,7 +173,7 @@ def run_full_analysis(
         logger.info("ЭТАП 2.6: ДЕТЕКЦИЯ АНОМАЛИЙ АРЕНДЫ КАНАЛОВ")
         logger.info("=" * 80)
         
-        from analysis_v2.core.rent_anomaly_detection import detect_rent_anomalies_combined
+        from analysis_v2.ml.rent_anomaly_detection import detect_rent_anomalies_combined
         
         channels_enriched = queries.get_channels_enriched()
         if not channels_enriched.empty:

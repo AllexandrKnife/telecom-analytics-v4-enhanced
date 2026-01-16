@@ -17,7 +17,7 @@ class AnalyticsQueries:
             db: Менеджер DuckDB базы данных
         """
         self.db = db
-        self.queries_file = Path(__file__).parent.parent.parent / "queries" / "analytics_queries.sql"
+        self.queries_file = Path(__file__).parent.parent.parent / "sql" / "legacy" / "analytics_queries.sql"
         
         # Загрузить и выполнить SQL файл для создания VIEW
         if self.queries_file.exists():

@@ -7,7 +7,7 @@ import polars as pl
 from loguru import logger
 
 from analysis_v2.config import business_rules as br
-from analysis_v2.core.data_validation import validate_data_quality
+from analysis_v2.core.validation import validate_data_quality
 
 
 def load_excel_to_polars(

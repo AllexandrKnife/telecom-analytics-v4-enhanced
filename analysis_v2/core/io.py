@@ -7,6 +7,7 @@ import polars as pl
 from loguru import logger
 
 from analysis_v2.config import business_rules as br
+from analysis_v2.core.data_validation import validate_data_quality
 
 
 def load_excel_to_polars(
@@ -307,8 +308,9 @@ def log_negative_revenue(df: pl.DataFrame) -> pl.DataFrame:
         negative = df.filter(pl.col(br.COL_REVENUE) < 0)
         if negative.height > 0:
             total_negative = float(negative[br.COL_REVENUE].sum())
+            # P1.3: Добавляем контекст - это корректировки, не ошибка
             logger.warning(
-                "Отрицательная выручка: %d строк, сумма=%.2f",
+                "⚠️ Отрицательная выручка (корректировки): %d строк | Сумма: %,.2f руб",
                 negative.height,
                 total_negative,
             )
@@ -323,8 +325,10 @@ def handle_negative_costs(df: pl.DataFrame) -> pl.DataFrame:
     negative_rows = df.filter(negative_mask)
     if negative_rows.height > 0:
         total_cost = float(negative_rows[br.COL_COST].sum())
+        # P1.3: Детальное логирование - это КРИТИЧЕСКАЯ ошибка данных
         logger.error(
-            "Отрицательные затраты: %d строк, сумма=%.2f. Заменяю на %.2f",
+            "❌ КРИТИЧНО: Отрицательные затраты: %d строк | "
+            "Сумма: %,.2f руб | Заменяю на %.2f (потеря данных!)",
             negative_rows.height,
             total_cost,
             br.COST_REPLACE_NEGATIVE_WITH,
@@ -346,10 +350,14 @@ def validate_margin_values(df: pl.DataFrame) -> pl.DataFrame:
     diff = (pl.col(br.COL_REVENUE) - pl.col(br.COL_COST) - pl.col(br.COL_MARGIN_RUB)).abs()
     mismatch = df.filter(diff > br.MARGIN_TOLERANCE_RUB)
     if mismatch.height > 0:
+        # P1.3: Добавляем суммарное расхождение для оценки масштаба проблемы
+        total_diff = float(mismatch.select(diff.alias("diff"))["diff"].sum())
         logger.error(
-            "Маржа не сходится в %d строках (допуск %.2f)",
+            "❌ Маржа не сходится: %d строк | "
+            "Допуск: %.2f руб | Суммарное расхождение: %,.2f руб",
             mismatch.height,
             br.MARGIN_TOLERANCE_RUB,
+            total_diff,
         )
     return df
 
@@ -369,12 +377,21 @@ def aggregate_duplicates(df: pl.DataFrame) -> pl.DataFrame:
     )
     df_with_counts = df.join(counts_df, on=key_cols, how="left")
     duplicate_groups = df_with_counts.filter(pl.col("_group_size") > 1)
-    duplicates_revenue = 0.0
+    
+    # P1.3: Детальное логирование потери данных
     duplicate_rows = 0
+    duplicates_revenue = 0.0
+    duplicates_cost = 0.0
+    duplicates_margin = 0.0
+    
     if duplicate_groups.height > 0:
         duplicate_rows = int((duplicate_groups["_group_size"] - 1).sum())
         if br.COL_REVENUE in duplicate_groups.columns:
             duplicates_revenue = float(duplicate_groups[br.COL_REVENUE].sum())
+        if br.COL_COST in duplicate_groups.columns:
+            duplicates_cost = float(duplicate_groups[br.COL_COST].sum())
+        if br.COL_MARGIN_RUB in duplicate_groups.columns:
+            duplicates_margin = float(duplicate_groups[br.COL_MARGIN_RUB].sum())
 
     aggregations: list[pl.Expr] = [pl.len().alias("_group_size")]
     for column in df.columns:
@@ -392,9 +409,12 @@ def aggregate_duplicates(df: pl.DataFrame) -> pl.DataFrame:
     if duplicate_rows > 0:
         log_level = logger.critical if duplicates_revenue > br.DUPLICATES_LOG_THRESHOLD else logger.warning
         log_level(
-            "Обнаружены дубликаты: %d строк, доп. выручка %.2f",
+            "⚠️ Обнаружены дубликаты: %d строк | "
+            "Выручка: %,.2f руб | Затраты: %,.2f руб | Маржа: %,.2f руб",
             duplicate_rows,
             duplicates_revenue,
+            duplicates_cost,
+            duplicates_margin,
         )
 
     removed = df.height - df_grouped.height
@@ -416,7 +436,16 @@ def detect_phantom_channels(df: pl.DataFrame) -> pl.DataFrame:
     phantom_df = df.filter(phantom_mask)
     if phantom_df.height > 0:
         loss = float(phantom_df[br.COL_COST].sum())
-        logger.warning("Фантомные каналы: %d строк, суммарный убыток %.2f", phantom_df.height, loss)
+        # P1.3: Добавляем количество уникальных контрактов для контекста
+        unique_contracts = 0
+        if "Контракт" in phantom_df.columns:
+            unique_contracts = phantom_df["Контракт"].n_unique()
+        logger.warning(
+            "👻 Фантомные каналы: %d строк | %d контрактов | Убыток: %,.2f руб",
+            phantom_df.height,
+            unique_contracts,
+            loss,
+        )
     return df
 
 
@@ -456,6 +485,7 @@ def load_data(
     *,
     use_cache: bool = True,
     preprocess: bool = True,
+    validate: bool = True,
 ) -> pl.DataFrame:
     """Главная функция загрузки данных.
     
@@ -463,6 +493,7 @@ def load_data(
         file_path: Путь к файлу данных
         use_cache: Использовать кеш
         preprocess: Выполнить предобработку
+        validate: Выполнить валидацию качества данных (P0.2)
         
     Returns:
         Загруженный и обработанный DataFrame
@@ -475,5 +506,9 @@ def load_data(
     # Предобработка
     if preprocess:
         df = preprocess_data(df)
+    
+    # Валидация качества данных (P0.2: skewness, unsupported types)
+    if validate:
+        df = validate_data_quality(df)
     
     return df

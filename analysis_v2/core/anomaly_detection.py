@@ -41,13 +41,13 @@ def detect_contract_anomalies(
     # Слишком мало данных для ML
     if len(out) < min_rows_for_ml:
         out["contract_ml_score"] = 0.0
-        out["is_contract_anomaly"] = False
+        out["is_contract_anomaly"] = 0
         out["anomaly_rank"] = 0.0
         return out
     
     if not HAS_SKLEARN:
         out["contract_ml_score"] = 0.0
-        out["is_contract_anomaly"] = False
+        out["is_contract_anomaly"] = 0
         out["anomaly_rank"] = 0.0
         return out
     
@@ -55,7 +55,7 @@ def detect_contract_anomalies(
     X = _prepare_contract_features(out)
     if X.empty or X.shape[1] == 0:
         out["contract_ml_score"] = 0.0
-        out["is_contract_anomaly"] = False
+        out["is_contract_anomaly"] = 0
         out["anomaly_rank"] = 0.0
         return out
     
@@ -90,7 +90,7 @@ def detect_contract_anomalies(
     except Exception as e:
         logger.error(f"Ошибка при выполнении IsolationForest: {e}")
         out["contract_ml_score"] = 0.0
-        out["is_contract_anomaly"] = False
+        out["is_contract_anomaly"] = 0
         out["anomaly_rank"] = 0.0
     
     return out
@@ -120,6 +120,6 @@ def _prepare_contract_features(df: pd.DataFrame) -> pd.DataFrame:
     # Флаги
     for col in ["has_negative_margin", "has_phantom", "is_interregional"]:
         if col in df.columns:
-            X[col] = (df[col] == True).astype(int)
+            X[col] = (df[col] == 1).astype(int)
     
     return X.fillna(0)

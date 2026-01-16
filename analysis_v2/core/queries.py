@@ -145,7 +145,7 @@ class AnalyticsQueries:
         if use_ml:
             # Попытаться использовать ML-результаты
             try:
-                ml_results = self.db.query_to_pandas("SELECT * FROM contracts_with_anomalies WHERE is_contract_anomaly = TRUE")
+                ml_results = self.db.query_to_pandas("SELECT * FROM contracts_with_anomalies WHERE is_contract_anomaly = 1")
                 if not ml_results.empty:
                     logger.debug(f"Используем ML-детекцию: {len(ml_results)} аномальных контрактов")
                     return ml_results

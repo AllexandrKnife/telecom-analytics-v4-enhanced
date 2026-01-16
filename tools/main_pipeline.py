@@ -194,11 +194,12 @@ def run_full_analysis(
         
         from analysis_v2.reports.excel_reporter import generate_excel_report
         
-        # Применить ML-аномалии к результатам перед отчётом
+        # ИСПРАВЛЕНО: Передаём ВСЕ контракты с ML scores (не только аномальные)
         anomalous_ml = None
         if not contracts_with_anomalies.empty:
-            anomalous_ml = contracts_with_anomalies[contracts_with_anomalies["is_contract_anomaly"]].copy()
-            logger.info(f"ML-аномалии: {len(anomalous_ml)} контрактов")
+            anomalous_ml = contracts_with_anomalies.copy()
+            ml_anomalies_count = (contracts_with_anomalies["is_contract_anomaly"] == 1).sum()
+            logger.info(f"ML-детекция: {len(anomalous_ml)} контрактов проверено, {ml_anomalies_count} аномальных")
         
         excel_file = generate_excel_report(
             queries, 

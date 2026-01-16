@@ -179,12 +179,12 @@ def detect_rent_anomalies_ml(
     if df_channels is None or df_channels.empty or len(df_channels) < 50:
         if df_channels is not None:
             df_channels["rent_ml_score"] = 0.0
-            df_channels["rent_anomaly_ml"] = False
+            df_channels["rent_anomaly_ml"] = 0
         return df_channels
     
     if not HAS_SKLEARN:
         df_channels["rent_ml_score"] = 0.0
-        df_channels["rent_anomaly_ml"] = False
+        df_channels["rent_anomaly_ml"] = 0
         return df_channels
     
     df = df_channels.copy()
@@ -259,7 +259,7 @@ def detect_rent_anomalies_combined(
     df = detect_rent_anomalies_ml(df, contamination=contamination)
     
     # Комбинированный флаг
-    df["rent_anomaly_flag"] = df.get("rent_anomaly_iqr", False) | df.get("rent_anomaly_ml", False)
+    df["rent_anomaly_flag"] = (df.get("rent_anomaly_iqr", 0) == 1) | (df.get("rent_anomaly_ml", 0) == 1)
     
     # Severity Score
     if "rent_anomaly_flag" in df.columns and df["rent_anomaly_flag"].any():
@@ -269,8 +269,8 @@ def detect_rent_anomalies_combined(
                 median=row.get("rent_group_median", 0),
                 upper_limit=row.get("rent_group_upper", 0),
                 ml_score=row.get("rent_ml_score", 0),
-                is_iqr_anomaly=row.get("rent_anomaly_iqr", False),
-                is_ml_anomaly=row.get("rent_anomaly_ml", False)
+                is_iqr_anomaly=row.get("rent_anomaly_iqr", 0) == 1,
+                is_ml_anomaly=row.get("rent_anomaly_ml", 0) == 1
             ),
             axis=1
         )

@@ -22,7 +22,7 @@ SELECT
     SUM("Выручка") as total_revenue,
     SUM("Затраты") as total_cost,
     SUM("Маржа") as total_margin,
-    AVG("Маржа %") as avg_margin_pct
+    LEAST(200.0, GREATEST(-200.0, AVG("Маржа %"))) as avg_margin_pct
 FROM raw_data;
 
 -- 1.2. Статистика по сегментам
@@ -34,60 +34,13 @@ SELECT
     SUM("Выручка") as revenue,
     SUM("Затраты") as cost,
     SUM("Маржа") as margin,
-    AVG("Маржа %") as avg_margin_pct
+    LEAST(200.0, GREATEST(-200.0, AVG("Маржа %"))) as avg_margin_pct
 FROM raw_data
 GROUP BY "Сегмент"
 ORDER BY margin ASC;
 
 -- ============================================================================
--- 2. ФАНТОМНЫЕ КАНАЛЫ (Phantom Channels)
--- ============================================================================
--- Определение: Выручка == 0 AND Затраты > 0
-
--- 2.1. Список фантомных каналов
-CREATE OR REPLACE VIEW v_phantom_channels AS
-SELECT 
-    "date_calendar",
-    "Контракт" as contract,
-    "Канал" as channel,
-    "Наименование клиента" as client,
-    "Сегмент" as segment,
-    "Тип Сервиса" as service_type,
-    "Регион затрат" as cost_region,
-    "Филиал затрат" as cost_branch,
-    "Затраты" as cost,
-    "Маржа" as margin,
-    "ФИО Sales Manage" as sales_manager
-FROM raw_data
-WHERE "Выручка" = 0 AND "Затраты" > 0
-ORDER BY "Затраты" DESC;
-
--- 2.2. Агрегированная статистика по фантомным каналам
-CREATE OR REPLACE VIEW v_phantom_stats AS
-SELECT 
-    COUNT(*) as phantom_count,
-    COUNT(DISTINCT "Контракт") as phantom_contracts,
-    SUM("Затраты") as total_loss,
-    AVG("Затраты") as avg_loss,
-    MIN("Затраты") as min_loss,
-    MAX("Затраты") as max_loss
-FROM raw_data
-WHERE "Выручка" = 0 AND "Затраты" > 0;
-
--- 2.3. Фантомные каналы по регионам
-CREATE OR REPLACE VIEW v_phantom_by_region AS
-SELECT 
-    "Регион затрат" as cost_region,
-    "Филиал затрат" as cost_branch,
-    COUNT(*) as phantom_count,
-    SUM("Затраты") as total_loss
-FROM raw_data
-WHERE "Выручка" = 0 AND "Затраты" > 0
-GROUP BY "Регион затрат", "Филиал затрат"
-ORDER BY total_loss DESC;
-
--- ============================================================================
--- 3. АНОМАЛЬНЫЕ КОНТРАКТЫ
+-- 2. АНОМАЛЬНЫЕ КОНТРАКТЫ
 -- ============================================================================
 
 -- 3.1. Убыточные контракты (маржа < 0)
@@ -100,7 +53,7 @@ SELECT
     SUM("Выручка") as total_revenue,
     SUM("Затраты") as total_cost,
     SUM("Маржа") as total_margin,
-    AVG("Маржа %") as avg_margin_pct,
+    LEAST(200.0, GREATEST(-200.0, AVG("Маржа %"))) as avg_margin_pct,
     MIN("date_calendar") as date_from,
     MAX("date_calendar") as date_to
 FROM raw_data
@@ -117,10 +70,10 @@ SELECT
     SUM("Выручка") as total_revenue,
     SUM("Затраты") as total_cost,
     SUM("Маржа") as total_margin,
-    AVG("Маржа %") as avg_margin_pct
+    LEAST(200.0, GREATEST(-200.0, AVG("Маржа %"))) as avg_margin_pct
 FROM raw_data
 GROUP BY "Контракт", "Наименование клиента", "Сегмент"
-HAVING AVG("Маржа %") < -50
+HAVING LEAST(200.0, GREATEST(-200.0, AVG("Маржа %"))) < -50
 ORDER BY avg_margin_pct ASC;
 
 -- 3.3. Контракты с нулевой выручкой
@@ -175,7 +128,7 @@ SELECT
     SUM("Выручка") as total_revenue,
     SUM("Затраты") as total_cost,
     SUM("Маржа") as total_margin,
-    AVG("Маржа %") as avg_margin_pct
+    LEAST(200.0, GREATEST(-200.0, AVG("Маржа %"))) as avg_margin_pct
 FROM raw_data
 WHERE "Регион затрат" != "Регион выручки"
 GROUP BY 
@@ -278,7 +231,7 @@ SELECT
     SUM("Выручка") as revenue,
     SUM("Затраты") as cost,
     SUM("Маржа") as margin,
-    AVG("Маржа %") as avg_margin_pct
+    LEAST(200.0, GREATEST(-200.0, AVG("Маржа %"))) as avg_margin_pct
 FROM raw_data
 GROUP BY DATE_TRUNC('month', "date_calendar")
 ORDER BY month;
@@ -318,7 +271,7 @@ WITH channel_base AS (
         SUM("Затраты") AS total_cost,
         -- КРИТИЧНО: Пересчитываем маржу как Revenue - Cost, т.к. колонка "Маржа" из Excel несовместима после изменения маппинга
         (SUM("Выручка") - SUM("Затраты")) AS total_margin,
-        AVG("Маржа %") AS avg_margin_pct,
+        LEAST(200.0, GREATEST(-200.0, AVG("Маржа %"))) AS avg_margin_pct,
         COUNT(*) AS row_count,
         COUNT(DISTINCT DATE_TRUNC('month', "date_calendar")) AS months_in_data,
         -- Для loss_amount также пересчитываем через выручку и затраты
@@ -398,11 +351,13 @@ WITH contract_base AS (
         SUM("Затраты") AS total_cost,
         -- КРИТИЧНО: Пересчитываем маржу как Revenue - Cost
         (SUM("Выручка") - SUM("Затраты")) AS total_margin,
-        AVG("Маржа %") AS avg_margin_pct,
+        LEAST(200.0, GREATEST(-200.0, AVG("Маржа %"))) AS avg_margin_pct,
         COUNT(DISTINCT "Канал") AS channel_count,
         COUNT(DISTINCT DATE_TRUNC('month', "date_calendar")) AS active_months,
         BOOL_OR(("Выручка" - "Затраты") < 0) AS has_negative_margin,
-        BOOL_OR("Выручка" = 0 AND "Затраты" > 0) AS has_phantom
+        -- ИСПРАВЛЕНО: Проверяем есть ли каналы с нулевой суммарной выручкой за LTM
+        -- (это будет проверено на уровне каналов в channel_base)
+        FALSE AS has_phantom  -- Заглушка, реальная проверка в channel_base
     FROM raw_data
     GROUP BY "Контракт"
 ), channel_summary AS (
@@ -465,13 +420,42 @@ SELECT
     COALESCE(cs.interregional_count, 0) AS interregional_count,
     COALESCE(cs.interbranch_count, 0) AS interbranch_count,
     COALESCE(cs.total_loss, 0) AS total_loss,
+    -- ИСПРАВЛЕНО: Формируем причину аномалии как в v3 (с приоритетами и деталями)
     CASE
-        WHEN cb.total_margin < 0 THEN 'Убыточный контракт (маржа ' || ROUND(cb.avg_margin_pct, 1) || '%)'
-        WHEN COALESCE(cs.rent_anomaly_channels, 0) > 0 THEN 'Высокая аренда в ' || cs.rent_anomaly_channels || ' каналах'
-        WHEN cb.avg_margin_pct < 10 THEN 'Низкая маржа (' || ROUND(cb.avg_margin_pct, 1) || '%)'
-        ELSE 'Нетипичная структура каналов'
+        -- Приоритет 1: Убыточные контракты (маржа < 0) с арендными аномалиями
+        WHEN cb.avg_margin_pct < 0 AND COALESCE(cs.rent_anomaly_channels, 0) > 0 
+            THEN 'Убыточный контракт (маржа ' || ROUND(cb.avg_margin_pct, 1) || '%); ' || 
+                 cs.rent_anomaly_channels || ' канал(ов) с завышенной арендой. ■ ПРИОРИТЕТ: Требуется детальная проверка'
+        -- Приоритет 2: Убыточные контракты (маржа < 0) без арендных аномалий
+        WHEN cb.avg_margin_pct < 0 
+            THEN 'Убыточный контракт (маржа ' || ROUND(cb.avg_margin_pct, 1) || '%). ■ ПРИОРИТЕТ: Требуется детальная проверка'
+        -- Приоритет 3: Высокий процент каналов с арендными аномалиями
+        WHEN COALESCE(cs.rent_anomaly_channels, 0) > 0 AND cb.channel_count > 0 
+             AND (CAST(cs.rent_anomaly_channels AS FLOAT) / cb.channel_count) >= 0.3
+            THEN CAST(cs.rent_anomaly_channels AS VARCHAR) || ' из ' || CAST(cb.channel_count AS VARCHAR) || 
+                 ' каналов (' || ROUND((CAST(cs.rent_anomaly_channels AS FLOAT) / cb.channel_count) * 100, 0) || 
+                 '%) с подозрительно высокой арендой. ■ ПРИОРИТЕТ: Требуется детальная проверка'
+        -- Приоритет 4: Низкая маржа с арендными аномалиями
+        WHEN cb.avg_margin_pct < 10 AND COALESCE(cs.rent_anomaly_channels, 0) > 0
+            THEN 'Низкая маржа (' || ROUND(cb.avg_margin_pct, 1) || '%); ' || 
+                 cs.rent_anomaly_channels || ' канал(ов) с завышенной арендой. ● Рекомендуется анализ структуры затрат'
+        -- Приоритет 5: Просто арендные аномалии
+        WHEN COALESCE(cs.rent_anomaly_channels, 0) > 0
+            THEN cs.rent_anomaly_channels || ' канал(ов) с завышенной арендой. ● Рекомендуется анализ структуры затрат'
+        -- Приоритет 6: Низкая маржа без арендных аномалий
+        WHEN cb.avg_margin_pct < 10
+            THEN 'Низкая маржа (' || ROUND(cb.avg_margin_pct, 1) || '%). ● Рекомендуется анализ структуры затрат'
+        -- По умолчанию: нетипичное сочетание (для ML-детекции)
+        ELSE 'Нетипичное сочетание выручки, затрат и количества каналов. ▲ Для справки (возможна уникальная бизнес-модель)'
     END AS anomaly_reason,
-    ROUND(cb.avg_margin_pct, 2) AS contract_ml_score,
+    -- ИСПРАВЛЕНО: ML score будет добавлен из Python (anomaly_detection.py)
+    -- Здесь оставляем NULL, чтобы merge в excel_reporter.py работал корректно
+    NULL AS contract_ml_score,
+    -- ИСПРАВЛЕНО: Стратегический контракт = KEY или сегмент начинается с G (глобальные)
+    CASE
+        WHEN cb.segment = 'KEY' OR cb.segment LIKE 'G%' THEN 1
+        ELSE 0
+    END AS is_strategic,
     CASE
         WHEN cb.total_margin < 0 THEN 'Убыточный'
         WHEN cb.avg_margin_pct < 10 THEN 'Низкомаржинальный'
@@ -480,10 +464,13 @@ SELECT
 FROM contract_base cb
 LEFT JOIN channel_summary cs ON cb.contract = cs.contract;
 
+-- ИСПРАВЛЕНО: Показываем контракты с любой аномалией (не только убыточные)
 CREATE OR REPLACE VIEW v_anomalous_contracts AS
 SELECT *
 FROM v_contracts_summary
-WHERE has_negative_margin;
+WHERE has_negative_margin  -- Убыточные
+   OR avg_margin_pct < 10  -- Низкомаржинальные
+   OR COALESCE(rent_anomaly_channels, 0) > 0;  -- С арендными аномалиями
 
 CREATE OR REPLACE VIEW v_contract_channels_detail AS
 WITH channel_data AS (
@@ -505,7 +492,7 @@ WITH channel_data AS (
         total_revenue,
         total_cost,
         total_margin,
-        avg_margin_pct,
+        LEAST(200.0, GREATEST(-200.0, avg_margin_pct)) AS avg_margin_pct,
         loss_amount,
         rent_avg,
         rent_max,
@@ -526,7 +513,17 @@ WITH channel_data AS (
             WHEN rent_anomaly_flag THEN 'Аренда выше медианы'
             WHEN has_negative_margin THEN 'Отрицательная маржа'
             ELSE NULL
-        END AS anomaly_reason
+        END AS anomaly_reason,
+        -- ИСПРАВЛЕНО: Добавлена колонка для листа 02
+        CASE
+            WHEN is_phantom THEN 'Фантомный канал (выручка = 0)'
+            WHEN has_negative_margin AND rent_anomaly_flag THEN 'Убыточный канал с завышенной арендой'
+            WHEN has_negative_margin THEN 'Убыточный канал'
+            WHEN rent_anomaly_flag THEN 'Завышенная аренда'
+            ELSE 'Нормальный канал'
+        END AS channel_anomaly_reason,
+        -- ИСПРАВЛЕНО: Добавлен флаг стратегический для листа 05
+        CASE WHEN segment = 'KEY' OR segment LIKE 'G%' THEN 1 ELSE 0 END AS is_strategic
     FROM v_channels_enriched
 ), contract_totals AS (
     SELECT
@@ -553,7 +550,7 @@ SELECT
     cd.total_revenue AS channel_revenue,
     cd.total_cost,
     cd.total_margin,
-    cd.avg_margin_pct,
+    LEAST(200.0, GREATEST(-200.0, cd.avg_margin_pct)) AS avg_margin_pct,
     cd.loss_amount,
     cd.rent_avg,
     cd.rent_max,
@@ -570,6 +567,9 @@ SELECT
     cd.is_interregional,
     cd.rent_anomaly_flag,
     cd.anomaly_reason,
+    cd.channel_anomaly_reason,  -- ИСПРАВЛЕНО: добавлена причина аномалии канала
+    cd.is_strategic,  -- ИСПРАВЛЕНО: добавлен флаг стратегический
+    cd.is_interbranch,  -- ИСПРАВЛЕНО: добавлен флаг
     ct.contract_total_revenue,
     CASE WHEN ct.contract_total_revenue > 0 THEN (cd.total_revenue / ct.contract_total_revenue) * 100 ELSE 0 END AS channel_revenue_share
 FROM channel_data cd
@@ -585,7 +585,54 @@ WHERE rent_anomaly_flag
    OR avg_margin_pct < 5;
 
 -- ============================================================================
--- 9. ВАЛИДАЦИЯ КАЧЕСТВА ДАННЫХ
+-- ФАНТОМНЫЕ КАНАЛЫ (Phantom Channels)
+-- ============================================================================
+-- ИСПРАВЛЕНО: Используем агрегированные данные из v_channels_enriched
+-- Фантомный канал = суммарная выручка за LTM == 0
+
+-- Список фантомных каналов
+CREATE OR REPLACE VIEW v_phantom_channels AS
+SELECT 
+    contract,
+    channel,
+    client,
+    segment,
+    service_type,
+    cost_region,
+    cost_branch,
+    total_cost as cost,
+    total_margin as margin,
+    manager_name as sales_manager
+FROM v_channels_enriched
+WHERE is_phantom
+ORDER BY total_cost DESC;
+
+-- Агрегированная статистика по фантомным каналам
+CREATE OR REPLACE VIEW v_phantom_stats AS
+SELECT 
+    COUNT(*) as phantom_count,
+    COUNT(DISTINCT contract) as phantom_contracts,
+    SUM(total_cost) as total_loss,
+    AVG(total_cost) as avg_loss,
+    MIN(total_cost) as min_loss,
+    MAX(total_cost) as max_loss
+FROM v_channels_enriched
+WHERE is_phantom;
+
+-- Фантомные каналы по регионам
+CREATE OR REPLACE VIEW v_phantom_by_region AS
+SELECT 
+    cost_region,
+    cost_branch,
+    COUNT(*) as phantom_count,
+    SUM(total_cost) as total_loss
+FROM v_channels_enriched
+WHERE is_phantom
+GROUP BY cost_region, cost_branch
+ORDER BY total_loss DESC;
+
+-- ============================================================================
+-- ВАЛИДАЦИЯ КАЧЕСТВА ДАННЫХ
 -- ============================================================================
 
 CREATE OR REPLACE VIEW v_quality_metrics AS
@@ -626,5 +673,4 @@ UNION ALL SELECT 'Дубликаты (группы)', duplicate_groups, duplicat
 UNION ALL SELECT 'Фантомные каналы', phantom_count, phantom_loss FROM phantom;
 
 -- ============================================================================
--- КОНЕЦ ФАЙЛА
--- ============================================================================
+-- 

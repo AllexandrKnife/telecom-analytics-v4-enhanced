@@ -74,6 +74,10 @@ def generate_excel_report(
         'num_format': '#,##0',
     })
     
+    ml_score_format = workbook.add_format({
+        'num_format': '0.0000',
+    })
+    
     text_format = workbook.add_format({
         'align': 'left',
     })
@@ -101,7 +105,7 @@ def generate_excel_report(
             "Регион затрат": 15.71, "Филиал затрат": 16.71, "Регион выручки": 13.0,
             "Филиал выручки": 13.0, "Наименование клиента": 50.71, "Контракт": 10.71,
             "Сегмент": 9.71, "Менеджер ФИО": 33.71, "Стратегический канал": 22.71,
-            "Канал": 10.71,
+            "Канал": 10.71, "Причина аномалии канала": 40.0,
         },
         br.SHEET_PHANTOM_CHANNELS: {
             "Регион затрат": 15.71, "Филиал затрат": 17.71, "Регион выручки": 16.71,
@@ -398,17 +402,36 @@ def generate_excel_report(
     # ========================================================================
     logger.info("Создание листа: %s", br.SHEET_ANOMALOUS_CONTRACTS)
 
-    # Использовать ML-результаты если доступны
+    # Получаем все аномальные контракты из SQL VIEW
+    contracts_df = queries.get_anomalous_contracts().copy()
+    
+    # ИСПРАВЛЕНО: Удаляем NULL колонку contract_ml_score из SQL, добавим реальные данные из ML
+    if "contract_ml_score" in contracts_df.columns:
+        contracts_df = contracts_df.drop(columns=["contract_ml_score"])
+    
+    # Если есть ML-результаты, добавляем ML score
     if ml_anomalous_contracts is not None and not ml_anomalous_contracts.empty:
-        contracts_df = ml_anomalous_contracts.copy()
-        logger.info(f"Используем ML-детекцию: {len(contracts_df)} аномальных контрактов")
-        
-        # Фильтруем топ-3 аномальных контракта по ML score (как в v3)
-        if "contract_ml_score" in contracts_df.columns and len(contracts_df) > 3:
-            contracts_df = contracts_df.nsmallest(3, "contract_ml_score")
-            logger.info(f"Отобрано топ-3 аномальных контракта для соответствия v3")
+        logger.info(f"Добавляем ML score к {len(contracts_df)} контрактам из {len(ml_anomalous_contracts)} ML-результатов")
+        logger.info(f"ML колонки: {list(ml_anomalous_contracts.columns)}")
+        # Merge ML scores с основными данными
+        if "contract" in contracts_df.columns and "contract" in ml_anomalous_contracts.columns:
+            ml_scores = ml_anomalous_contracts[["contract", "contract_ml_score", "is_contract_anomaly"]].copy()
+            logger.info(f"ML scores диапазон: min={ml_scores['contract_ml_score'].min()}, max={ml_scores['contract_ml_score'].max()}")
+            contracts_df = contracts_df.merge(ml_scores, on="contract", how="left")
+            logger.info(f"После merge: {len(contracts_df)} строк, contract_ml_score в колонках: {'contract_ml_score' in contracts_df.columns}")
+            # Заполняем пропуски для контрактов без ML score
+            if "contract_ml_score" in contracts_df.columns:
+                non_null = contracts_df["contract_ml_score"].notna().sum()
+                logger.info(f"ML score не-NULL: {non_null} из {len(contracts_df)}")
+                contracts_df["contract_ml_score"] = contracts_df["contract_ml_score"].fillna(0.0)
+            if "is_contract_anomaly" in contracts_df.columns:
+                contracts_df["is_contract_anomaly"] = contracts_df["is_contract_anomaly"].fillna(0)
     else:
-        contracts_df = queries.get_anomalous_contracts().copy()
+        logger.warning("ML-детекция не выполнялась или пустой результат, ML score = 0")
+        # Если ML-детекция не выполнялась, добавляем пустую колонку
+        contracts_df["contract_ml_score"] = 0.0
+    
+    logger.info(f"Лист 01: {len(contracts_df)} аномальных контрактов")
     if not contracts_df.empty:
         contracts_df["avg_margin_pct"] = contracts_df["avg_margin_pct"] / 100
     
@@ -421,7 +444,7 @@ def generate_excel_report(
         "contract": "Контракт",
         "segment": "Сегмент",
         "manager_name": "Менеджер ФИО",
-        "contract_status": "Стратегический",
+        "is_strategic": "Стратегический",
         "anomaly_reason": "Причина аномалии",
         "contract_ml_score": "ML score контракта",
         "total_revenue": "Выручка (год), руб",
@@ -449,7 +472,7 @@ def generate_excel_report(
             "Маржа контракта (руб)": currency_format,
             "Маржа контракта (%)": percent_format,
             "Суммарный потенциал экономии по аренде (руб/год)": currency_format,
-            "ML score контракта": number_format,
+            "ML score контракта": ml_score_format,  # ИСПРАВЛЕНО: используем формат с 4 знаками
         },
     )
 
@@ -458,9 +481,12 @@ def generate_excel_report(
     # ========================================================================
     logger.info("Создание листа: %s", br.SHEET_ANOMALOUS_CHANNELS)
 
-    # Используем v_channels_enriched напрямую - там уже есть все нужные колонки
-    # включая rent_savings_month, rent_savings_year, rent_anomaly_flag
-    all_channels = queries.get_anomalous_channels().copy()
+    # ИСПРАВЛЕНО: Используем channels_with_rent_anomalies - там есть rent_ml_score из ML-детекции
+    # Если таблица не существует, используем v_anomalous_channels как fallback
+    try:
+        all_channels = queries.db.query_to_pandas("SELECT * FROM channels_with_rent_anomalies")
+    except:
+        all_channels = queries.get_anomalous_channels().copy()
     
     logger.info(f"Всего каналов для анализа: {len(all_channels)}")
     
@@ -471,8 +497,8 @@ def generate_excel_report(
     # 3. ИЛИ каналы с высоким потенциалом экономии (> 500k руб/год)
     
     has_both_anomalies = (
-        all_channels.get("rent_anomaly_iqr", False) & 
-        all_channels.get("rent_anomaly_ml", False)
+        all_channels.get("rent_anomaly_iqr", 0) & 
+        all_channels.get("rent_anomaly_ml", 0)
     )
     
     has_high_severity = all_channels.get("severity_score", 0) > 50
@@ -487,6 +513,30 @@ def generate_excel_report(
     if not channels_df.empty:
         channels_df["avg_margin_pct"] = channels_df["avg_margin_pct"] / 100
         channels_df["rent_deviation_ratio"] = channels_df.get("rent_deviation_ratio", 0).fillna(0)
+        
+        # ИСПРАВЛЕНО: Генерируем колонку "Причина аномалии канала" если её нет
+        if "channel_anomaly_reason" not in channels_df.columns:
+            def get_channel_reason(row):
+                is_phantom = row.get("is_phantom", False)
+                is_neg_margin = row.get("is_negative_margin", False) or row.get("has_negative_margin", False)
+                rent_anomaly = row.get("rent_anomaly_flag", False)
+                if is_phantom:
+                    return "Фантомный канал (выручка = 0)"
+                elif is_neg_margin and rent_anomaly:
+                    return "Убыточный канал с завышенной арендой"
+                elif is_neg_margin:
+                    return "Убыточный канал"
+                elif rent_anomaly:
+                    return "Завышенная аренда"
+                else:
+                    return "Нормальный канал"
+            channels_df["channel_anomaly_reason"] = channels_df.apply(get_channel_reason, axis=1)
+        
+        # ИСПРАВЛЕНО: Конвертируем булевы колонки в 0/1
+        bool_cols = ["rent_anomaly_flag", "is_negative_margin", "is_phantom", "is_interregional", "rent_anomaly_ml", "rent_anomaly_iqr"]
+        for col in bool_cols:
+            if col in channels_df.columns:
+                channels_df[col] = channels_df[col].astype(int)
     
     channels_df = channels_df.rename(columns={
         "cost_region": "Регион затрат",
@@ -497,15 +547,15 @@ def generate_excel_report(
         "contract": "Контракт",
         "segment": "Сегмент",
         "manager_name": "Менеджер ФИО",
+        "is_strategic": "Стратегический канал",  # ИСПРАВЛЕНО: добавлен маппинг
         "channel": "Канал",
         "service_type": "Тип Сервиса",
         "resource_type": "Тип ресурса",
         "supplier_name": "Поставщик (наименование НФС)",
-        "anomaly_reason": "Причина аномалии аренды",
+        "channel_anomaly_reason": "Причина аномалии канала",  # ИСПРАВЛЕНО: добавлен маппинг
         "rent_savings_month": "Потенциал экономии, руб/мес",
         "rent_savings_year": "Потенциал экономии, руб/год",
         "rent_avg": "Стоимость аренды 1C",
-        "channel_revenue": "Выручка по каналу (год), руб",
         "total_cost": "Затраты по каналу (год), руб",
         "total_margin": "Маржа канала (руб)",
         "avg_margin_pct": "Маржа канала (%)",
@@ -520,14 +570,16 @@ def generate_excel_report(
         "rent_anomaly_flag": "Флаг_аномалия_аренды",
         "is_negative_margin": "Флаг_аномалия_канала",
         "is_phantom": "Флаг_фантомный",
+        "rent_ml_score": "ML score",  # ИСПРАВЛЕНО: маппим rent_ml_score из ML-детекции
     })
     
     # Добавляем недостающие колонки ПОСЛЕ переименования
     if not channels_df.empty:
         if "Стратегический канал" not in channels_df.columns:
             channels_df["Стратегический канал"] = 0
+        # ML score уже замаплен из rent_ml_score
         if "ML score" not in channels_df.columns:
-            channels_df["ML score"] = 0.0
+            channels_df["ML score"] = 0.0  # Fallback если rent_ml_score отсутствует
         # Потенциал экономии уже переименован из rent_savings_month/year
         # Флаг_аномалия_аренды уже переименован из rent_anomaly_flag
     
@@ -561,7 +613,15 @@ def generate_excel_report(
     logger.info("Создание листа: %s", br.SHEET_PHANTOM_CHANNELS)
 
     phantom_df = queries.get_anomalous_channels().copy()
-    phantom_df = phantom_df[phantom_df.get("is_phantom", False)] if not phantom_df.empty else phantom_df
+    
+    # ИСПРАВЛЕНО: Конвертируем булевы колонки в int СРАЗУ после получения данных
+    if not phantom_df.empty:
+        bool_cols = ["is_phantom", "rent_anomaly_flag", "is_negative_margin"]
+        for col in bool_cols:
+            if col in phantom_df.columns:
+                phantom_df[col] = phantom_df[col].fillna(False).astype(int)
+    
+    phantom_df = phantom_df[phantom_df.get("is_phantom", 0) == 1] if not phantom_df.empty else phantom_df
     
     if not phantom_df.empty:
         phantom_df["avg_margin_pct"] = phantom_df["avg_margin_pct"] / 100
@@ -654,7 +714,7 @@ def generate_excel_report(
         "total_revenue": "Выручка (год), руб",
         "total_cost": "Затраты (год), руб",
         "avg_margin_pct": "Маржа контракта (%)",
-        "contract_status": "Стратегический",
+        "is_strategic": "Стратегический",  # ИСПРАВЛЕНО: используем is_strategic (0/1) вместо contract_status (текст)
     })
     
     target_cols = list(br.REPORT_COLUMNS_INTERREG_CONTRACTS)
@@ -684,8 +744,8 @@ def generate_excel_report(
     all_channels_detail = queries.get_contract_channels_detail().copy()
     if not all_channels_detail.empty:
         is_loss = all_channels_detail.get("total_margin", 0) < 0
-        is_interregional = all_channels_detail.get("is_interregional", False)
-        is_interbranch = all_channels_detail.get("is_interbranch", False)
+        is_interregional = all_channels_detail.get("is_interregional", 0) == 1
+        is_interbranch = all_channels_detail.get("is_interbranch", 0) == 1
         is_inter_geo = is_interregional | is_interbranch
         # v3 НЕ исключает фантомные каналы (revenue=0) для межрегиональных листов!
         interreg_channels_df = all_channels_detail[is_loss & is_inter_geo].copy()
@@ -696,6 +756,12 @@ def generate_excel_report(
     
     if not interreg_channels_df.empty:
         interreg_channels_df["avg_margin_pct"] = interreg_channels_df["avg_margin_pct"] / 100
+        
+        # ИСПРАВЛЕНО: Конвертируем булевы колонки в 0/1
+        bool_cols = ["is_interregional", "is_interbranch"]
+        for col in bool_cols:
+            if col in interreg_channels_df.columns:
+                interreg_channels_df[col] = interreg_channels_df[col].astype(int)
     
     interreg_channels_df = interreg_channels_df.rename(columns={
         "cost_region": "Регион затрат",
@@ -713,7 +779,8 @@ def generate_excel_report(
         "total_margin": "Маржа канала (руб)",
         "avg_margin_pct": "Маржа канала (%)",
         "is_interregional": "Флаг_межрегиональный",
-        "is_phantom": "Флаг_межфилиальный",
+        "is_interbranch": "Флаг_межфилиальный",  # ИСПРАВЛЕНО: правильный маппинг
+        "is_strategic": "Стратегический",  # ИСПРАВЛЕНО: добавлена колонка
     })
     
     target_cols = list(br.REPORT_COLUMNS_INTERREG_CHANNELS)

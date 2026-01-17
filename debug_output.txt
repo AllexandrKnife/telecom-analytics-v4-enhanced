@@ -1,4 +1,0 @@
-Opening DB: output\v2\analysis_20260116_015939.duckdb
-
---- Checking for Discrepancies > 1.0% ---
-✅ No discrepancies found > 1.0%!

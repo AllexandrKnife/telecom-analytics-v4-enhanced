@@ -27,6 +27,7 @@ ENV/
 
 # Windsurf (персональные правила)
 .windsurfrules
+.antigravityrules
 
 # Testing
 .coverage
@@ -40,6 +41,7 @@ temp/
 tmp/
 *.tmp
 *.bak
+debug_output.txt
 
 # Cache
 cache/

@@ -332,6 +332,38 @@ def explain_anomalies(
     Returns:
         DataFrame с колонкой top_anomaly_factors
     """
+    # Словарь для перевода технических названий на понятный русский язык
+    FEATURE_TRANSLATIONS = {
+        'log_revenue': 'Низкая выручка',
+        'log_cost': 'Высокие затраты',
+        'log_margin': 'Низкая маржа',
+        'cost_revenue_ratio': 'Высокое соотношение затрат к выручке',
+        'phantom_channel_ratio': 'Много фантомных каналов',
+        'interregional_loss_ratio': 'Межрегиональные убытки',
+        'rent_to_total_cost_ratio': 'Высокая доля арендных затрат',
+        'channels_per_active_month': 'Неэффективное использование каналов',
+        'revenue_volatility': 'Нестабильная выручка',
+        'feat_channel_count': 'Большое количество каналов',
+        'feat_negative_channels': 'Много убыточных каналов',
+        'feat_positive_channels': 'Мало прибыльных каналов',
+        'feat_active_months': 'Короткий период активности',
+        'feat_margin_pct': 'Низкий процент маржи',
+        'feat_has_negative_margin': 'Отрицательная маржа',
+        'feat_has_phantom': 'Наличие фантомных каналов',
+        'feat_is_interregional': 'Межрегиональный контракт',
+        'feat_is_strategic': 'Стратегический контракт',
+        'rent_anomaly_ratio': 'Аномалии в аренде',
+        'channel_count': 'Количество каналов',
+        'negative_channels': 'Убыточные каналы',
+        'positive_channels': 'Прибыльные каналы',
+        'active_months': 'Период активности',
+        'margin_pct': 'Процент маржи',
+        'has_negative_margin': 'Отрицательная маржа',
+        'has_phantom': 'Фантомные каналы',
+        'is_interregional': 'Межрегиональность',
+        'is_strategic': 'Стратегичность',
+    }
+    
     df = df.copy()
     
     if not HAS_SHAP:
@@ -351,18 +383,31 @@ def explain_anomalies(
             # Топ-3 индекса
             top_indices = np.argsort(abs_shap)[-3:][::-1]
             
-            # Формируем строку
+            # Формируем строку с понятными объяснениями
             factors = []
             for idx in top_indices:
                 feature_name = feature_names[idx]
                 shap_val = shap_values[i][idx]
-                sign = '+' if shap_val > 0 else ''
                 
-                # Человекочитаемые имена признаков
-                readable_name = feature_name.replace('feat_', '').replace('_', ' ').title()
-                factors.append(f"{readable_name} ({sign}{shap_val:.2f})")
+                # Переводим название признака на русский
+                if feature_name in FEATURE_TRANSLATIONS:
+                    readable_name = FEATURE_TRANSLATIONS[feature_name]
+                else:
+                    # Fallback: базовое форматирование
+                    readable_name = feature_name.replace('feat_', '').replace('_', ' ').title()
+                
+                # Определяем направление влияния
+                if shap_val < 0:
+                    # Отрицательное SHAP значение = вклад в аномальность
+                    impact = f"⚠️ {readable_name}"
+                else:
+                    # Положительное SHAP значение = снижает аномальность
+                    impact = f"✓ {readable_name} (норма)"
+                
+                factors.append(impact)
             
-            top_factors.append(', '.join(factors))
+            # Формируем итоговую строку
+            top_factors.append(' • '.join(factors))
         
         df['top_anomaly_factors'] = top_factors
         logger.debug("SHAP объяснения добавлены")

@@ -372,21 +372,21 @@ SELECT
         WHEN rent_group_median IS NULL OR rent_group_median = 0 THEN NULL
         ELSE rent_avg / rent_group_median
     END AS rent_deviation_ratio,
-    -- Межрегиональность: оба региона валидны (не NULL/пусто/дефис) И различны
+    -- Межрегиональность: оба региона валидны (не NULL/пусто/дефис) И различны (с учётом регистра)
     CASE
         WHEN cost_region IS NOT NULL AND revenue_region IS NOT NULL
-            AND TRIM(cost_region) != '' AND TRIM(revenue_region) != ''
-            AND TRIM(cost_region) != '-' AND TRIM(revenue_region) != '-'
-            AND cost_region != revenue_region
+            AND TRIM(cost_region) NOT IN ('', '-', '--', 'Н/Д', 'N/A')
+            AND TRIM(revenue_region) NOT IN ('', '-', '--', 'Н/Д', 'N/A')
+            AND UPPER(TRIM(cost_region)) != UPPER(TRIM(revenue_region))
         THEN TRUE
         ELSE FALSE
     END AS is_interregional,
-    -- Межфилиальность: оба филиала валидны (не NULL/пусто/дефис) И различны
+    -- Межфилиальность: оба филиала валидны (не NULL/пусто/дефис) И различны (с учётом регистра)
     CASE
         WHEN cost_branch IS NOT NULL AND revenue_branch IS NOT NULL
-            AND TRIM(cost_branch) != '' AND TRIM(revenue_branch) != ''
-            AND TRIM(cost_branch) != '-' AND TRIM(revenue_branch) != '-'
-            AND cost_branch != revenue_branch
+            AND TRIM(cost_branch) NOT IN ('', '-', '--', 'Н/Д', 'N/A')
+            AND TRIM(revenue_branch) NOT IN ('', '-', '--', 'Н/Д', 'N/A')
+            AND UPPER(TRIM(cost_branch)) != UPPER(TRIM(revenue_branch))
         THEN TRUE
         ELSE FALSE
     END AS is_interbranch
@@ -460,21 +460,21 @@ SELECT
     cb.avg_margin_pct,
     cb.channel_count,
     cb.active_months,
-    -- Межрегиональность: оба региона валидны И различны (как в v3)
+    -- Межрегиональность: оба региона валидны И различны (с учётом регистра)
     CASE
         WHEN cb.cost_region IS NOT NULL AND cb.revenue_region IS NOT NULL
-            AND TRIM(cb.cost_region) != '' AND TRIM(cb.revenue_region) != ''
-            AND TRIM(cb.cost_region) != '-' AND TRIM(cb.revenue_region) != '-'
-            AND cb.cost_region != cb.revenue_region
+            AND TRIM(cb.cost_region) NOT IN ('', '-', '--', 'Н/Д', 'N/A')
+            AND TRIM(cb.revenue_region) NOT IN ('', '-', '--', 'Н/Д', 'N/A')
+            AND UPPER(TRIM(cb.cost_region)) != UPPER(TRIM(cb.revenue_region))
         THEN TRUE
         ELSE FALSE
     END AS is_interregional,
-    -- Межфилиальность: оба филиала валидны И различны (как в v3)
+    -- Межфилиальность: оба филиала валидны И различны (с учётом регистра)
     CASE
         WHEN cb.cost_branch IS NOT NULL AND cb.revenue_branch IS NOT NULL
-            AND TRIM(cb.cost_branch) != '' AND TRIM(cb.revenue_branch) != ''
-            AND TRIM(cb.cost_branch) != '-' AND TRIM(cb.revenue_branch) != '-'
-            AND cb.cost_branch != cb.revenue_branch
+            AND TRIM(cb.cost_branch) NOT IN ('', '-', '--', 'Н/Д', 'N/A')
+            AND TRIM(cb.revenue_branch) NOT IN ('', '-', '--', 'Н/Д', 'N/A')
+            AND UPPER(TRIM(cb.cost_branch)) != UPPER(TRIM(cb.revenue_branch))
         THEN TRUE
         ELSE FALSE
     END AS is_interbranch,

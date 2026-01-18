@@ -533,19 +533,19 @@ def generate_excel_report(
         worksheet.conditional_format(3, priority_col_idx, last_row, priority_col_idx, {
             'type': 'text',
             'criteria': 'containing',
-            'value': 'Критический',
+            'value': '■ Критический',
             'format': critical_format
         })
         worksheet.conditional_format(3, priority_col_idx, last_row, priority_col_idx, {
             'type': 'text',
             'criteria': 'containing',
-            'value': 'Высокий',
+            'value': '● Высокий',
             'format': high_format
         })
         worksheet.conditional_format(3, priority_col_idx, last_row, priority_col_idx, {
             'type': 'text',
             'criteria': 'containing',
-            'value': 'Средний',
+            'value': '▲ Средний',
             'format': medium_format
         })
 

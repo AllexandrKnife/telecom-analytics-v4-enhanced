@@ -579,6 +579,25 @@ def generate_action_recommendation(row: pd.Series) -> str:
             return "Мониторинг + плановая оптимизация в течение месяца"
 
 
+def _format_currency(amount: float) -> str:
+    """Форматирует сумму в рублях с разделителями по 3 знака.
+    
+    Args:
+        amount: Сумма в рублях
+        
+    Returns:
+        Отформатированная строка, например "1,142,713,000 ₽"
+    """
+    if abs(amount) >= 1_000_000_000:
+        return f"{amount:,.0f} ₽"
+    elif abs(amount) >= 1_000_000:
+        return f"{amount:,.0f} ₽"
+    elif abs(amount) >= 1_000:
+        return f"{amount:,.0f} ₽"
+    else:
+        return f"{amount:,.0f} ₽"
+
+
 def generate_unified_explanation(row: pd.Series) -> str:
     """Генерирует объединённую колонку "Проблема и действие" для конечного пользователя.
     
@@ -619,12 +638,12 @@ def generate_unified_explanation(row: pd.Series) -> str:
     # Убыток
     loss = row.get('total_loss', 0)
     if loss < -100_000:
-        details.append(f"убыток {abs(loss)/1_000_000:.1f} млн ₽")
+        details.append(f"убыток {_format_currency(abs(loss))}")
     
     # Потенциал экономии
     savings = row.get('rent_savings_year', 0)
     if savings > 100_000:
-        details.append(f"потенциальная экономия {savings/1000:.0f}k ₽/год")
+        details.append(f"потенциальная экономия {_format_currency(savings)}/год")
     
     # Маржа
     margin = row.get('avg_margin_pct', 0)

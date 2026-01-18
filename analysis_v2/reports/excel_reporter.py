@@ -529,20 +529,22 @@ def generate_excel_report(
         })
         
         # Применяем условное форматирование
-        last_row = len(contracts_df) + 2  # +2 для заголовков
-        worksheet.conditional_format(3, priority_col_idx, last_row, priority_col_idx, {
+        # Строка 0 = заголовок, строка 1 = первая строка данных
+        first_data_row = 1
+        last_row = len(contracts_df)  # последняя строка данных
+        worksheet.conditional_format(first_data_row, priority_col_idx, last_row, priority_col_idx, {
             'type': 'text',
             'criteria': 'containing',
             'value': 'Критический',
             'format': critical_format
         })
-        worksheet.conditional_format(3, priority_col_idx, last_row, priority_col_idx, {
+        worksheet.conditional_format(first_data_row, priority_col_idx, last_row, priority_col_idx, {
             'type': 'text',
             'criteria': 'containing',
             'value': 'Высокий',
             'format': high_format
         })
-        worksheet.conditional_format(3, priority_col_idx, last_row, priority_col_idx, {
+        worksheet.conditional_format(first_data_row, priority_col_idx, last_row, priority_col_idx, {
             'type': 'text',
             'criteria': 'containing',
             'value': 'Средний',

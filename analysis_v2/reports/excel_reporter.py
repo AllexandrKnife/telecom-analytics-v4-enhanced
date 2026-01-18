@@ -117,14 +117,13 @@ def generate_excel_report(
         br.SHEET_INTERREGIONAL_CONTRACTS: {
             "Регион затрат": 15.71, "Филиал затрат": 13.0, "Регион выручки": 16.71,
             "Филиал выручки": 13.0, "Наименование клиента": 50.71, "Контракт": 10.71,
-            "Сегмент": 9.71, "Менеджер ФИО": 30.71, "Суммарный убыток по каналам, руб": 34.71,
+            "Сегмент": 9.71, "Менеджер ФИО": 30.71,
             "Кол-во межрегиональных (регион)": 33.71,
         },
         br.SHEET_INTERREGIONAL_LOSS: {
             "Регион затрат": 15.71, "Филиал затрат": 13.0, "Регион выручки": 16.71,
             "Филиал выручки": 13.0, "Наименование клиента": 50.71, "Контракт": 10.71,
             "Сегмент": 9.71, "Менеджер ФИО": 30.71, "Канал": 10.71,
-            "Убыток канала (руб)": 21.71,
         },
     }
     
@@ -634,7 +633,6 @@ def generate_excel_report(
         "total_cost": "Затраты по каналу (год), руб",
         "total_margin": "Маржа канала (руб)",
         "avg_margin_pct": "Маржа канала (%)",
-        "loss_amount": "Убыток канала (руб)",
         "contract_total_revenue": "Выручка контракта (год), руб",
         "rent_savings_month": "Потенциал экономии, руб/мес",
         "rent_savings_year": "Потенциал экономии, руб/год",
@@ -665,7 +663,6 @@ def generate_excel_report(
             "Затраты по каналу (год), руб": currency_format,
             "Маржа канала (руб)": currency_format,
             "Маржа канала (%)": percent_format,
-            "Убыток канала (руб)": currency_format,
             "Потенциал экономии, руб/мес": currency_format,
             "Потенциал экономии, руб/год": currency_format,
             "Стоимость аренды 1C": currency_format,
@@ -752,7 +749,6 @@ def generate_excel_report(
         "service_type": "Тип Сервиса",
         "resource_type": "Тип ресурса",
         "supplier_name": "Поставщик (наименование НФС)",
-        "loss_amount": "Убыток канала (руб)",
         "channel_revenue": "Выручка по каналу (год), руб",
         "total_cost": "Затраты по каналу (год), руб",
         "total_margin": "Маржа канала (руб)",
@@ -771,7 +767,6 @@ def generate_excel_report(
         phantom_df,
         br.SHEET_PHANTOM_CHANNELS,
         column_formats={
-            "Убыток канала (руб)": currency_format,
             "Выручка по каналу (год), руб": currency_format,
             "Затраты по каналу (год), руб": currency_format,
             "Маржа канала (руб)": currency_format,
@@ -817,7 +812,6 @@ def generate_excel_report(
         "contract": "Контракт",
         "segment": "Сегмент",
         "manager_name": "Менеджер ФИО",
-        "total_loss": "Суммарный убыток по каналам, руб",
         "interregional_count": "Кол-во межрегиональных (регион)",
         "interbranch_count": "Кол-во межфилиальных",
         "total_margin": "Маржа контракта (руб)",
@@ -834,7 +828,6 @@ def generate_excel_report(
         interreg_contracts_df,
         br.SHEET_INTERREGIONAL_CONTRACTS,
         column_formats={
-            "Суммарный убыток по каналам, руб": currency_format,
             "Маржа контракта (руб)": currency_format,
             "Выручка (год), руб": currency_format,
             "Затраты (год), руб": currency_format,
@@ -882,7 +875,6 @@ def generate_excel_report(
         "segment": "Сегмент",
         "manager_name": "Менеджер ФИО",
         "channel": "Канал",
-        "loss_amount": "Убыток канала (руб)",
         "channel_revenue": "Выручка по каналу (год), руб",
         "total_cost": "Затраты по каналу (год), руб",
         "total_margin": "Маржа канала (руб)",
@@ -899,7 +891,6 @@ def generate_excel_report(
         interreg_channels_df,
         br.SHEET_INTERREGIONAL_LOSS,
         column_formats={
-            "Убыток канала (руб)": currency_format,
             "Выручка по каналу (год), руб": currency_format,
             "Затраты по каналу (год), руб": currency_format,
             "Маржа канала (руб)": currency_format,

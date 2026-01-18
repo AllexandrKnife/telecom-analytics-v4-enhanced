@@ -9,10 +9,21 @@
 - `contracts_with_anomalies` - результаты ML-детекции (таблица, не VIEW)
 
 ### Python обработка
-- **ML-модель:** Isolation Forest (sklearn)
-- **Признаки:** total_revenue, total_cost, channel_count, avg_margin_pct
+- **ML-модель:** Ансамбль (Isolation Forest + Local Outlier Factor)
+- **Базовые признаки:** total_revenue, total_cost, channel_count, avg_margin_pct
+- **Новые признаки (v4 enhanced):**
+  - `cost_revenue_ratio` - соотношение затрат к выручке
+  - `phantom_channel_ratio` - доля фантомных каналов
+  - `interregional_loss_ratio` - доля убытка от межрегиональных
+  - `rent_to_total_cost_ratio` - доля арендных затрат
+  - `channels_per_active_month` - интенсивность использования
+  - `revenue_volatility` - волатильность выручки (опционально)
 - **Нормализация:** StandardScaler
-- **Порог аномальности:** contamination=0.02 (2% самых аномальных)
+- **Порог аномальности:** Динамический contamination [0.05-0.15]
+- **Ансамбль:** 0.7*IF + 0.3*LOF, порог ensemble_score < -0.1
+- **Объяснимость:** SHAP values для топ-3 признаков
+- **Приоритизация:** anomaly_priority_score (ML 40% + Убыток 30% + Стратегический 20% + Аренда 10%)
+- **Кеширование:** Модели сохраняются помесячно (joblib)
 
 ### Код детекции
 ```python
@@ -76,11 +87,17 @@ def detect_contract_anomalies(df: pd.DataFrame) -> pd.DataFrame:
 27. **Межрег. каналов** (`interregional_count`) - Убыточных межрегиональных
 28. **Межфил. каналов** (`interbranch_count`) - Убыточных межфилиальных
 
-#### ML и причина (3 колонки)
+#### ML и причина (8 колонок)
 29. **Причина аномалии** (`anomaly_reason`) - Текстовое описание
-30. **ML Score** (`contract_ml_score`) - Оценка аномальности от ML-модели
-31. **Аномалия** (`is_contract_anomaly`) - 1/0 (результат ML)
-32. **Ранг аномалии** (`anomaly_rank`) - Позиция в рейтинге аномальности
+30. **ML Score** (`contract_ml_score`) - Оценка аномальности от Isolation Forest
+31. **IF Score** (`if_score`) - Isolation Forest decision_function
+32. **LOF Score** (`lof_score`) - Local Outlier Factor decision_function
+33. **Ensemble Score** (`ensemble_score`) - Взвешенное среднее (0.7*IF + 0.3*LOF)
+34. **Аномалия** (`is_contract_anomaly`) - 1/0 (результат ансамбля)
+35. **Ранг аномалии** (`anomaly_rank`) - Позиция в рейтинге аномальности (0-100)
+36. **Приоритет** (`priority_level`) - Критический/Высокий/Средний
+37. **Priority Score** (`anomaly_priority_score`) - Числовая оценка приоритета
+38. **Топ факторы** (`top_anomaly_factors`) - Топ-3 признака по SHAP values
 
 ## SQL логика формирования
 

@@ -162,7 +162,13 @@ def run_full_analysis(
         
         contracts_summary = queries.get_contracts_summary()
         if not contracts_summary.empty:
-            contracts_with_anomalies = detect_contract_anomalies(contracts_summary, contamination=0.02)
+            # Используем улучшенную ML-детекцию с динамическим contamination
+            # raw_data передаём для расчёта волатильности выручки
+            contracts_with_anomalies = detect_contract_anomalies(
+                contracts_summary, 
+                raw_data=None,  # Можно передать db.query_to_pandas("SELECT * FROM raw_data") для волатильности
+                use_cached_model=True
+            )
             db.load_dataframe(contracts_with_anomalies, "contracts_with_anomalies", if_exists="replace")
             logger.info("✅ ML-детекция контрактов завершена")
         

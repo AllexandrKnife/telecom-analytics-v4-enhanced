@@ -425,26 +425,42 @@ def aggregate_duplicates(df: pl.DataFrame) -> pl.DataFrame:
 
 
 def detect_phantom_channels(df: pl.DataFrame) -> pl.DataFrame:
-    """Логирует фантомные каналы (выручка == 0, затраты > 0)."""
+    """Логирует фантомные каналы (LTM выручка <= tolerance, LTM затраты >= min_threshold).
+    
+    ВАЖНО: Основная детекция фантомных каналов выполняется в SQL VIEW (v_channels_enriched)
+    с использованием LTM window functions. Эта функция служит для логирования на уровне
+    сырых данных (до агрегации).
+    
+    Args:
+        df: DataFrame с колонками выручки и затрат
+        
+    Returns:
+        Исходный DataFrame (без изменений)
+    """
     if br.COL_REVENUE not in df.columns or br.COL_COST not in df.columns:
         return df
+    
+    # ОБНОВЛЕНО: используем LTM константы для предварительной оценки
+    # Реальная детекция с LTM window functions выполняется в SQL
     phantom_mask = (
-        (pl.col(br.COL_REVENUE) == br.PHANTOM_REVENUE_THRESHOLD)
-        & (pl.col(br.COL_COST) > br.PHANTOM_COST_THRESHOLD)
+        (pl.col(br.COL_REVENUE) <= br.PHANTOM_REVENUE_LTM_THRESHOLD)
+        & (pl.col(br.COL_COST) >= br.PHANTOM_MIN_COST_LTM_THRESHOLD)
         & pl.col(br.COL_COST).is_not_null()
     )
     phantom_df = df.filter(phantom_mask)
     if phantom_df.height > 0:
         loss = float(phantom_df[br.COL_COST].sum())
-        # P1.3: Добавляем количество уникальных контрактов для контекста
         unique_contracts = 0
         if "Контракт" in phantom_df.columns:
             unique_contracts = phantom_df["Контракт"].n_unique()
         logger.warning(
-            "👻 Фантомные каналы: %d строк | %d контрактов | Убыток: %,.2f руб",
+            "👻 Фантомные каналы (предварительная оценка, LTM-based): %d строк | %d контрактов | Убыток: %,.2f руб",
             phantom_df.height,
             unique_contracts,
             loss,
+        )
+        logger.info(
+            "ℹ️  Финальная детекция фантомных каналов выполняется в SQL VIEW с LTM window functions"
         )
     return df
 

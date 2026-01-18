@@ -232,9 +232,14 @@ COST_REPLACE_NEGATIVE_WITH: Final[float] = 0.0  # Заменять отрица�
 MARGIN_FORMAT_PERCENT: Final[bool] = True  # Хранить в процентах (10.0 = 10%)
 MARGIN_TOLERANCE_RUB: Final[float] = 0.01  # Допуск при проверке: margin_руб == revenue - cost
 
-# Фантомные каналы
-PHANTOM_REVENUE_THRESHOLD: Final[float] = 0.0  # revenue СТРОГО == 0
-PHANTOM_COST_THRESHOLD: Final[float] = 0.0     # cost СТРОГО > 0
+# Фантомные каналы (LTM-based detection)
+# КРИТИЧНО: Используем LTM (Last Twelve Months) вместо месячных данных
+PHANTOM_REVENUE_LTM_THRESHOLD: Final[float] = 0.01  # Tolerance для сравнения с нулём (1 копейка)
+PHANTOM_MIN_COST_LTM_THRESHOLD: Final[float] = 1000.0  # Минимум 1000 руб. за 12 мес (фильтр шума)
+PHANTOM_LTM_MONTHS: Final[int] = 12  # LTM window для расчёта
+# DEPRECATED: Старые константы (оставлены для обратной совместимости с Python валидацией)
+PHANTOM_REVENUE_THRESHOLD: Final[float] = 0.0  # DEPRECATED: используйте PHANTOM_REVENUE_LTM_THRESHOLD
+PHANTOM_COST_THRESHOLD: Final[float] = 0.0     # DEPRECATED: используйте PHANTOM_MIN_COST_LTM_THRESHOLD
 
 # Дубликаты
 # РЕШЕНИЕ: Агрегируем (правильнее для LTM анализа), но v3 удаляет - это причина расхождения

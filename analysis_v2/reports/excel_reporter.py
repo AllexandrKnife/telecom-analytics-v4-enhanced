@@ -412,23 +412,27 @@ def generate_excel_report(
     # Если есть ML-результаты, добавляем ML score и приоритизацию
     if ml_anomalous_contracts is not None and not ml_anomalous_contracts.empty:
         logger.info(f"Добавляем ML score к {len(contracts_df)} контрактам из {len(ml_anomalous_contracts)} ML-результатов")
-        logger.info(f"ML колонки: {list(ml_anomalous_contracts.columns)}")
+        
+        # Удаляем колонки, которые будут добавлены из ML, чтобы избежать конфликтов _x/_y
+        cols_to_drop = ["priority_level", "anomaly_priority_score", "top_anomaly_factors", 
+                        "is_contract_anomaly", "if_score", "lof_score", "ensemble_score", "anomaly_rank"]
+        for col in cols_to_drop:
+            if col in contracts_df.columns:
+                contracts_df = contracts_df.drop(columns=[col])
+        
         # Merge ML scores с основными данными
         if "contract" in contracts_df.columns and "contract" in ml_anomalous_contracts.columns:
             # Выбираем все ML-колонки для merge
-            ml_cols = ["contract", "contract_ml_score", "is_contract_anomaly"]
-            # Добавляем новые колонки приоритизации, если они есть
-            if "priority_level" in ml_anomalous_contracts.columns:
-                ml_cols.append("priority_level")
-            if "anomaly_priority_score" in ml_anomalous_contracts.columns:
-                ml_cols.append("anomaly_priority_score")
-            if "top_anomaly_factors" in ml_anomalous_contracts.columns:
-                ml_cols.append("top_anomaly_factors")
+            ml_cols = ["contract", "contract_ml_score", "is_contract_anomaly", 
+                       "priority_level", "anomaly_priority_score", "top_anomaly_factors"]
+            # Оставляем только существующие колонки
+            ml_cols = [c for c in ml_cols if c in ml_anomalous_contracts.columns]
             
             ml_scores = ml_anomalous_contracts[ml_cols].copy()
+            logger.info(f"ML колонки для merge: {ml_cols}")
             logger.info(f"ML scores диапазон: min={ml_scores['contract_ml_score'].min()}, max={ml_scores['contract_ml_score'].max()}")
             contracts_df = contracts_df.merge(ml_scores, on="contract", how="left")
-            logger.info(f"После merge: {len(contracts_df)} строк, contract_ml_score в колонках: {'contract_ml_score' in contracts_df.columns}")
+            logger.info(f"После merge: {len(contracts_df)} строк, колонки: {list(contracts_df.columns)}")
             
             # Заполняем пропуски для контрактов без ML score
             if "contract_ml_score" in contracts_df.columns:
@@ -452,6 +456,7 @@ def generate_excel_report(
         contracts_df["top_anomaly_factors"] = ""
     
     logger.info(f"Лист 01: {len(contracts_df)} аномальных контрактов")
+    logger.info(f"Колонки до rename: {[c for c in contracts_df.columns if 'priority' in c.lower() or 'приоритет' in c.lower() or 'factor' in c.lower()]}")
     if not contracts_df.empty:
         contracts_df["avg_margin_pct"] = contracts_df["avg_margin_pct"] / 100
     
@@ -484,6 +489,11 @@ def generate_excel_report(
     
     target_cols = list(br.REPORT_COLUMNS_CONTRACTS)
     existing_cols = [c for c in target_cols if c in contracts_df.columns]
+    missing_cols = [c for c in target_cols if c not in contracts_df.columns]
+    logger.info(f"Колонки после rename: {list(contracts_df.columns)}")
+    logger.info(f"Target колонки: {target_cols}")
+    logger.info(f"Существующие колонки: {existing_cols}")
+    logger.info(f"Отсутствующие колонки: {missing_cols}")
     contracts_df = contracts_df[existing_cols]
     
     _write_table(

@@ -55,8 +55,8 @@ def calculate_contract_features(df: pd.DataFrame, raw_data: Optional[pd.DataFram
     df = df.copy()
     
     # Базовые признаки (log1p для финансовых)
-    df['log_revenue'] = np.log1p(pd.to_numeric(df['total_revenue'], errors='coerce').clip(lower=0).fillna(0))
-    df['log_cost'] = np.log1p(pd.to_numeric(df['total_cost'], errors='coerce').clip(lower=0).fillna(0))
+    df['log_revenue'] = np.log1p(pd.to_numeric(df['total_revenue'], errors='coerce').clip(min=0).fillna(0))
+    df['log_cost'] = np.log1p(pd.to_numeric(df['total_cost'], errors='coerce').clip(min=0).fillna(0))
     df['log_margin'] = pd.to_numeric(df['total_margin'], errors='coerce').fillna(0)
     
     # Новый признак 1: Соотношение затрат к выручке
@@ -94,7 +94,7 @@ def calculate_contract_features(df: pd.DataFrame, raw_data: Optional[pd.DataFram
             df['total_cost'] > 0,
             df['rent_savings_year'] / (df['total_cost'] * 12),  # годовая экономия / годовые затраты
             0
-        ).clip(upper=1.0)  # Ограничиваем 100%
+        ).clip(max=1.0)  # Ограничиваем 100%
     else:
         df['rent_to_total_cost_ratio'] = 0
     

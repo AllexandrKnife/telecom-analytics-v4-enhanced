@@ -407,11 +407,13 @@ def calculate_priority_score(df: pd.DataFrame) -> pd.DataFrame:
     df['anomaly_priority_score'] = ml_component + loss_component + strategic_component + rent_component
     
     # Категория приоритета
-    df['priority_level'] = pd.cut(
-        df['anomaly_priority_score'],
-        bins=[-np.inf, 0.4, 0.7, np.inf],
-        labels=['Средний', 'Высокий', 'Критический']
-    ).astype(str)
+    conditions = [
+        df['anomaly_priority_score'] <= 0.4,
+        (df['anomaly_priority_score'] > 0.4) & (df['anomaly_priority_score'] <= 0.7),
+        df['anomaly_priority_score'] > 0.7
+    ]
+    choices = ['Средний', 'Высокий', 'Критический']
+    df['priority_level'] = np.select(conditions, choices, default='Средний')
     
     # Сортировка по приоритету
     df = df.sort_values('anomaly_priority_score', ascending=False)

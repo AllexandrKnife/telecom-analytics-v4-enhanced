@@ -552,12 +552,11 @@ def generate_excel_report(
         })
 
     # ========================================================================
-    # ЛИСТ 02: АНОМАЛЬНЫЕ КАНАЛЫ
+    # ЛИСТ 02: АНОМАЛЬНЫЕ КАНАЛЫ (v4 enhanced)
     # ========================================================================
     logger.info("Создание листа: %s", br.SHEET_ANOMALOUS_CHANNELS)
 
-    # ИСПРАВЛЕНО: Используем channels_with_rent_anomalies - там есть rent_ml_score из ML-детекции
-    # Если таблица не существует, используем v_anomalous_channels как fallback
+    # Используем улучшенную детекцию с многоуровневой фильтрацией
     try:
         all_channels = queries.db.query_to_pandas("SELECT * FROM channels_with_rent_anomalies")
     except:
@@ -565,26 +564,16 @@ def generate_excel_report(
     
     logger.info(f"Всего каналов для анализа: {len(all_channels)}")
     
-    # Фильтр: строгая фильтрация для соответствия v3 (~23 строки)
-    # Критерии:
-    # 1. Каналы с обеими аномалиями (IQR + ML)
-    # 2. ИЛИ каналы с высоким severity score (> 50)
-    # 3. ИЛИ каналы с высоким потенциалом экономии (> 500k руб/год)
+    # Применяем многоуровневую фильтрацию (v4 enhanced)
+    from analysis_v2.ml.rent_anomaly_detection import filter_rent_anomalies_multilevel, add_rent_priority_columns
     
-    has_both_anomalies = (
-        all_channels.get("rent_anomaly_iqr", 0) & 
-        all_channels.get("rent_anomaly_ml", 0)
-    )
+    channels_df = filter_rent_anomalies_multilevel(all_channels)
     
-    has_high_severity = all_channels.get("severity_score", 0) > 50
+    # Добавляем колонки приоритета и объяснения
+    if not channels_df.empty:
+        channels_df = add_rent_priority_columns(channels_df)
     
-    has_high_savings = all_channels.get("rent_savings_year", 0) > 500_000
-    
-    channels_df = all_channels[
-        has_both_anomalies | has_high_severity | has_high_savings
-    ].copy()
-    
-    logger.info(f"Аномальных каналов после строгой фильтрации: {len(channels_df)}")
+    logger.info(f"Аномальных каналов после многоуровневой фильтрации: {len(channels_df)}")
     if not channels_df.empty:
         channels_df["avg_margin_pct"] = channels_df["avg_margin_pct"] / 100
         channels_df["rent_deviation_ratio"] = channels_df.get("rent_deviation_ratio", 0).fillna(0)
@@ -613,6 +602,18 @@ def generate_excel_report(
             if col in channels_df.columns:
                 channels_df[col] = channels_df[col].astype(int)
     
+    # Добавляем флаг "Канал аномального контракта" (проверяем наличие контракта в аномальных)
+    if not channels_df.empty and 'contract' in channels_df.columns:
+        try:
+            anomalous_contracts = queries.db.query_to_pandas(
+                "SELECT DISTINCT contract FROM contracts_with_anomalies WHERE is_contract_anomaly = 1"
+            )
+            channels_df['is_anomalous_contract_channel'] = channels_df['contract'].isin(
+                anomalous_contracts['contract']
+            ).astype(int)
+        except:
+            channels_df['is_anomalous_contract_channel'] = 0
+    
     channels_df = channels_df.rename(columns={
         "cost_region": "Регион затрат",
         "cost_branch": "Филиал затрат",
@@ -622,41 +623,39 @@ def generate_excel_report(
         "contract": "Контракт",
         "segment": "Сегмент",
         "manager_name": "Менеджер ФИО",
-        "is_strategic": "Стратегический канал",  # ИСПРАВЛЕНО: добавлен маппинг
         "channel": "Канал",
         "service_type": "Тип Сервиса",
         "resource_type": "Тип ресурса",
         "supplier_name": "Поставщик (наименование НФС)",
-        "channel_anomaly_reason": "Причина аномалии канала",  # ИСПРАВЛЕНО: добавлен маппинг
-        "rent_savings_month": "Потенциал экономии, руб/мес",
-        "rent_savings_year": "Потенциал экономии, руб/год",
+        "is_strategic": "Стратегический канал",
+        "is_anomalous_contract_channel": "Канал аномального контракта",  # НОВОЕ
+        "rent_priority_level_display": "Приоритет",  # НОВОЕ: ■ Критический / ● Высокий / ▲ Средний
+        "rent_unified_explanation": "Проблема и действие",  # НОВОЕ: объединённое объяснение
         "rent_avg": "Стоимость аренды 1C",
         "total_cost": "Затраты по каналу (год), руб",
         "total_margin": "Маржа канала (руб)",
         "avg_margin_pct": "Маржа канала (%)",
         "loss_amount": "Убыток канала (руб)",
+        "contract_total_revenue": "Выручка контракта (год), руб",
+        "rent_savings_month": "Потенциал экономии, руб/мес",
+        "rent_savings_year": "Потенциал экономии, руб/год",
         "rent_group_median": "Медиана группы, руб/мес",
         "rent_deviation_ratio": "Отклонение к медиане, раз",
         "rent_group_upper": "Верхний порог (IQR), руб/мес",
-        "contract_total_revenue": "Выручка контракта (год), руб",
         "channel_revenue_share": "Доля канала в выручке контракта, %",
         "months_in_data": "Месяцев в данных",
-        "row_count": "Наблюдений",
-        "rent_anomaly_flag": "Флаг_аномалия_аренды",
-        "is_negative_margin": "Флаг_аномалия_канала",
-        "is_phantom": "Флаг_фантомный",
-        "rent_ml_score": "ML score",  # ИСПРАВЛЕНО: маппим rent_ml_score из ML-детекции
     })
     
     # Добавляем недостающие колонки ПОСЛЕ переименования
     if not channels_df.empty:
         if "Стратегический канал" not in channels_df.columns:
             channels_df["Стратегический канал"] = 0
-        # ML score уже замаплен из rent_ml_score
-        if "ML score" not in channels_df.columns:
-            channels_df["ML score"] = 0.0  # Fallback если rent_ml_score отсутствует
-        # Потенциал экономии уже переименован из rent_savings_month/year
-        # Флаг_аномалия_аренды уже переименован из rent_anomaly_flag
+        if "Канал аномального контракта" not in channels_df.columns:
+            channels_df["Канал аномального контракта"] = 0
+        if "Приоритет" not in channels_df.columns:
+            channels_df["Приоритет"] = "▲ Средний"
+        if "Проблема и действие" not in channels_df.columns:
+            channels_df["Проблема и действие"] = "Информация недоступна"
     
     target_cols = list(br.REPORT_COLUMNS_CHANNELS)
     existing_cols = [c for c in target_cols if c in channels_df.columns]
@@ -666,7 +665,6 @@ def generate_excel_report(
         channels_df,
         br.SHEET_ANOMALOUS_CHANNELS,
         column_formats={
-            "Выручка по каналу (год), руб": currency_format,
             "Затраты по каналу (год), руб": currency_format,
             "Маржа канала (руб)": currency_format,
             "Маржа канала (%)": percent_format,
@@ -681,6 +679,49 @@ def generate_excel_report(
             "Доля канала в выручке контракта, %": percent_format,
         },
     )
+    
+    # Добавляем условное форматирование для колонки "Приоритет" (аналогично листу 01)
+    if "Приоритет" in channels_df.columns and not channels_df.empty:
+        worksheet = writer.sheets[br.SHEET_ANOMALOUS_CHANNELS]
+        priority_col_idx = list(channels_df.columns).index("Приоритет")
+        
+        # Форматы для разных уровней приоритета
+        critical_format = workbook.add_format({
+            'bg_color': '#FFC7CE',  # Светло-красный
+            'font_color': '#9C0006',  # Тёмно-красный
+            'bold': True
+        })
+        high_format = workbook.add_format({
+            'bg_color': '#FFEB9C',  # Светло-жёлтый
+            'font_color': '#9C6500',  # Тёмно-жёлтый
+            'bold': True
+        })
+        medium_format = workbook.add_format({
+            'bg_color': '#C6EFCE',  # Светло-зелёный
+            'font_color': '#006100',  # Тёмно-зелёный
+        })
+        
+        # Применяем условное форматирование (начиная с первой строки данных)
+        first_data_row = 1
+        last_row = len(channels_df)
+        worksheet.conditional_format(first_data_row, priority_col_idx, last_row, priority_col_idx, {
+            'type': 'text',
+            'criteria': 'containing',
+            'value': 'Критический',
+            'format': critical_format
+        })
+        worksheet.conditional_format(first_data_row, priority_col_idx, last_row, priority_col_idx, {
+            'type': 'text',
+            'criteria': 'containing',
+            'value': 'Высокий',
+            'format': high_format
+        })
+        worksheet.conditional_format(first_data_row, priority_col_idx, last_row, priority_col_idx, {
+            'type': 'text',
+            'criteria': 'containing',
+            'value': 'Средний',
+            'format': medium_format
+        })
 
     # ========================================================================
     # ЛИСТ 03: ФАНТОМНЫЕ КАНАЛЫ

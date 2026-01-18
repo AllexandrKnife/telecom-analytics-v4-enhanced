@@ -452,11 +452,13 @@ def generate_excel_report(
         # Если ML-детекция не выполнялась, добавляем пустые колонки
         contracts_df["contract_ml_score"] = 0.0
         contracts_df["priority_level"] = "Средний"
+        contracts_df["priority_level_display"] = "▲ Средний"
         contracts_df["anomaly_priority_score"] = 0.0
         contracts_df["top_anomaly_factors"] = ""
+        contracts_df["unified_explanation"] = "▲ СРЕДНИЙ: " + contracts_df.get("anomaly_reason", "Требуется проверка") + "\n→ Действие: Мониторинг + плановая оптимизация"
     
     logger.info(f"Лист 01: {len(contracts_df)} аномальных контрактов")
-    logger.info(f"Колонки до rename: {[c for c in contracts_df.columns if 'priority' in c.lower() or 'приоритет' in c.lower() or 'factor' in c.lower()]}")
+    logger.info(f"Колонки до rename: {[c for c in contracts_df.columns if 'priority' in c.lower() or 'unified' in c.lower()]}")
     if not contracts_df.empty:
         contracts_df["avg_margin_pct"] = contracts_df["avg_margin_pct"] / 100
     
@@ -470,9 +472,8 @@ def generate_excel_report(
         "segment": "Сегмент",
         "manager_name": "Менеджер ФИО",
         "is_strategic": "Стратегический",
-        "priority_level": "Приоритет",
-        "anomaly_reason": "Причина аномалии",
-        "contract_ml_score": "ML score контракта",
+        "priority_level_display": "Приоритет",  # Используем версию с символами
+        "unified_explanation": "Проблема и действие",  # Объединённая колонка для пользователей
         "total_revenue": "Выручка (год), руб",
         "total_cost": "Затраты (год), руб",
         "total_margin": "Маржа контракта (руб)",
@@ -483,8 +484,6 @@ def generate_excel_report(
         "positive_channels": "Доходных каналов",
         "rent_anomaly_channels": "Кол-во каналов с аномалией аренды",
         "other_anomaly_channels": "Кол-во каналов с другими аномалиями",
-        "anomaly_priority_score": "Priority Score",
-        "top_anomaly_factors": "Топ факторы аномальности",
     })
     
     target_cols = list(br.REPORT_COLUMNS_CONTRACTS)
@@ -505,8 +504,6 @@ def generate_excel_report(
             "Маржа контракта (руб)": currency_format,
             "Маржа контракта (%)": percent_format,
             "Суммарный потенциал экономии по аренде (руб/год)": currency_format,
-            "ML score контракта": ml_score_format,
-            "Priority Score": number_format,  # Числовая оценка приоритета
         },
     )
     

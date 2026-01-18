@@ -542,6 +542,121 @@ def _get_recommended_actions(row: pd.Series) -> str:
     return "; ".join(actions)
 
 
+def generate_action_recommendation(row: pd.Series) -> str:
+    """Генерирует конкретную рекомендацию по действию для конечного пользователя.
+    
+    Args:
+        row: Строка DataFrame с данными контракта
+        
+    Returns:
+        Текст рекомендации с конкретными действиями
+    """
+    priority = row.get('priority_level', 'Средний')
+    
+    if priority == 'Критический':
+        # Критические контракты требуют немедленных действий
+        if row.get('rent_anomaly_channels', 0) > 0:
+            return f"Немедленная эскалация + детальная проверка {int(row.get('rent_anomaly_channels', 0))} проблемных каналов"
+        elif row.get('avg_margin_pct', 0) < -10:
+            return "Экстренный пересмотр условий контракта, возможна приостановка"
+        else:
+            return "Немедленное расследование причин аномалии"
+    
+    elif priority == 'Высокий':
+        # Высокий приоритет - действия в течение недели
+        if row.get('rent_anomaly_channels', 0) > 0:
+            return f"Пересмотр арендных ставок по {int(row.get('rent_anomaly_channels', 0))} каналам в течение недели"
+        elif row.get('negative_channels', 0) / max(row.get('channel_count', 1), 1) > 0.5:
+            return "Комплексный аудит структуры контракта, вероятна системная проблема"
+        else:
+            return "Детальный анализ + план оптимизации в течение 5-7 дней"
+    
+    else:  # Средний
+        # Средний приоритет - плановая оптимизация
+        if 0 < row.get('rent_anomaly_channels', 0) < 5:
+            return f"Точечная оптимизация {int(row.get('rent_anomaly_channels', 0))} проблемных каналов"
+        else:
+            return "Мониторинг + плановая оптимизация в течение месяца"
+
+
+def generate_unified_explanation(row: pd.Series) -> str:
+    """Генерирует объединённую колонку "Проблема и действие" для конечного пользователя.
+    
+    Формат:
+    [Символ] [Уровень]: [Диагноз]
+    [Детали: цифры, ключевые факты]
+    [Основной фактор: SHAP top-1 если ML-аномалия]
+    → Действие: [Конкретная рекомендация]
+    
+    Args:
+        row: Строка DataFrame с данными контракта
+        
+    Returns:
+        Многострочный текст с полным объяснением и рекомендацией
+    """
+    priority = row.get('priority_level', 'Средний')
+    
+    # Символ и префикс приоритета
+    if priority == 'Критический':
+        symbol = '■ КРИТИЧНО'
+    elif priority == 'Высокий':
+        symbol = '● ВЫСОКИЙ'
+    else:
+        symbol = '▲ СРЕДНИЙ'
+    
+    # Основной диагноз из бизнес-правил
+    diagnosis = row.get('anomaly_reason', 'Аномалия не определена')
+    
+    # Собираем детали с цифрами
+    details = []
+    
+    # Проблемные каналы
+    anomalous = row.get('rent_anomaly_channels', 0) + row.get('other_anomaly_channels', 0)
+    total = row.get('channel_count', 0)
+    if anomalous > 0 and total > 0:
+        details.append(f"{int(anomalous)} из {int(total)} каналов проблемны")
+    
+    # Убыток
+    loss = row.get('total_loss', 0)
+    if loss < -100_000:
+        details.append(f"убыток {abs(loss)/1_000_000:.1f} млн ₽")
+    
+    # Потенциал экономии
+    savings = row.get('rent_savings_year', 0)
+    if savings > 100_000:
+        details.append(f"потенциальная экономия {savings/1000:.0f}k ₽/год")
+    
+    # Маржа
+    margin = row.get('avg_margin_pct', 0)
+    if margin < 0:
+        details.append(f"маржа {margin:.1f}%")
+    elif margin < 10:
+        details.append(f"низкая маржа {margin:.1f}% (норма 15%)")
+    
+    # SHAP-фактор (только для ML-аномалий с высоким score)
+    shap_insight = ""
+    ml_score = abs(row.get('ensemble_score', 0))
+    if ml_score > 0.15:
+        top_factor = row.get('top_anomaly_factors', '')
+        if top_factor and '⚠️' in top_factor:
+            # Берём только первый фактор
+            first_factor = top_factor.split('•')[0].replace('⚠️', '').strip()
+            shap_insight = f"\nОсновной фактор: {first_factor}"
+    
+    # Рекомендация
+    action = generate_action_recommendation(row)
+    
+    # Формируем итоговый текст
+    result = f"{symbol}: {diagnosis}"
+    if details:
+        result += f"\n{', '.join(details)}."
+    if shap_insight:
+        result += shap_insight
+    result += f"\n→ Действие: {action}"
+    
+    return result
+
+
 def detect_contract_anomalies(
     df_contracts: pd.DataFrame,
     raw_data: Optional[pd.DataFrame] = None,
@@ -679,6 +794,18 @@ def detect_contract_anomalies(
         # 9. Anomaly rank (для обратной совместимости)
         df["anomaly_rank"] = (-pd.to_numeric(df["contract_ml_score"], errors="coerce").fillna(0.0)).rank(pct=True) * 100
         df["anomaly_rank"] = df["anomaly_rank"].round(1)
+        
+        # 10. Генерация объединённой колонки "Проблема и действие" для конечных пользователей
+        logger.debug("Генерация объединённых объяснений для пользователей")
+        df["unified_explanation"] = df.apply(generate_unified_explanation, axis=1)
+        
+        # 11. Добавление символов в колонку priority_level для визуального выделения
+        priority_symbols = {
+            'Критический': '■ Критический',
+            'Высокий': '● Высокий',
+            'Средний': '▲ Средний'
+        }
+        df["priority_level_display"] = df["priority_level"].map(priority_symbols).fillna(df["priority_level"])
         
         anomaly_count = df["is_contract_anomaly"].sum()
         logger.info(f"✅ Детекция завершена: {anomaly_count} аномальных контрактов из {len(df)}")

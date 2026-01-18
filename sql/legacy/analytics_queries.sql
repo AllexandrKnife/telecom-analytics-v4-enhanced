@@ -308,11 +308,11 @@ WITH phantom_ltm_calc AS (
         ANY_VALUE("ФИО Sales Manage") AS manager_name,
         -- Приоритетный выбор регионов: предпочитаем валидные значения (не NULL/пусто/дефис)
         COALESCE(
-            MAX(CASE WHEN "Регион затрат" IS NOT NULL AND TRIM("Регион затрат") NOT IN ('', '-') THEN "Регион затрат" END),
+            ANY_VALUE("Регион затрат") FILTER (WHERE "Регион затрат" IS NOT NULL AND TRIM("Регион затрат") NOT IN ('', '-')),
             ANY_VALUE("Регион затрат")
         ) AS cost_region,
         COALESCE(
-            MAX(CASE WHEN "Филиал затрат" IS NOT NULL AND TRIM("Филиал затрат") NOT IN ('', '-') THEN "Филиал затрат" END),
+            ANY_VALUE("Филиал затрат") FILTER (WHERE "Филиал затрат" IS NOT NULL AND TRIM("Филиал затрат") NOT IN ('', '-')),
             ANY_VALUE("Филиал затрат")
         ) AS cost_branch,
         COALESCE(
@@ -401,11 +401,11 @@ WITH contract_base AS (
         ANY_VALUE("ФИО Sales Manage") AS manager_name,
         -- Приоритетный выбор регионов: предпочитаем валидные значения (не NULL/пусто/дефис)
         COALESCE(
-            MAX(CASE WHEN "Регион затрат" IS NOT NULL AND TRIM("Регион затрат") NOT IN ('', '-') THEN "Регион затрат" END),
+            ANY_VALUE("Регион затрат") FILTER (WHERE "Регион затрат" IS NOT NULL AND TRIM("Регион затрат") NOT IN ('', '-')),
             ANY_VALUE("Регион затрат")
         ) AS cost_region,
         COALESCE(
-            MAX(CASE WHEN "Филиал затрат" IS NOT NULL AND TRIM("Филиал затрат") NOT IN ('', '-') THEN "Филиал затрат" END),
+            ANY_VALUE("Филиал затрат") FILTER (WHERE "Филиал затрат" IS NOT NULL AND TRIM("Филиал затрат") NOT IN ('', '-')),
             ANY_VALUE("Филиал затрат")
         ) AS cost_branch,
         COALESCE(

@@ -409,16 +409,27 @@ def generate_excel_report(
     if "contract_ml_score" in contracts_df.columns:
         contracts_df = contracts_df.drop(columns=["contract_ml_score"])
     
-    # Если есть ML-результаты, добавляем ML score
+    # Если есть ML-результаты, добавляем ML score и приоритизацию
     if ml_anomalous_contracts is not None and not ml_anomalous_contracts.empty:
         logger.info(f"Добавляем ML score к {len(contracts_df)} контрактам из {len(ml_anomalous_contracts)} ML-результатов")
         logger.info(f"ML колонки: {list(ml_anomalous_contracts.columns)}")
         # Merge ML scores с основными данными
         if "contract" in contracts_df.columns and "contract" in ml_anomalous_contracts.columns:
-            ml_scores = ml_anomalous_contracts[["contract", "contract_ml_score", "is_contract_anomaly"]].copy()
+            # Выбираем все ML-колонки для merge
+            ml_cols = ["contract", "contract_ml_score", "is_contract_anomaly"]
+            # Добавляем новые колонки приоритизации, если они есть
+            if "priority_level" in ml_anomalous_contracts.columns:
+                ml_cols.append("priority_level")
+            if "anomaly_priority_score" in ml_anomalous_contracts.columns:
+                ml_cols.append("anomaly_priority_score")
+            if "top_anomaly_factors" in ml_anomalous_contracts.columns:
+                ml_cols.append("top_anomaly_factors")
+            
+            ml_scores = ml_anomalous_contracts[ml_cols].copy()
             logger.info(f"ML scores диапазон: min={ml_scores['contract_ml_score'].min()}, max={ml_scores['contract_ml_score'].max()}")
             contracts_df = contracts_df.merge(ml_scores, on="contract", how="left")
             logger.info(f"После merge: {len(contracts_df)} строк, contract_ml_score в колонках: {'contract_ml_score' in contracts_df.columns}")
+            
             # Заполняем пропуски для контрактов без ML score
             if "contract_ml_score" in contracts_df.columns:
                 non_null = contracts_df["contract_ml_score"].notna().sum()
@@ -426,10 +437,19 @@ def generate_excel_report(
                 contracts_df["contract_ml_score"] = contracts_df["contract_ml_score"].fillna(0.0)
             if "is_contract_anomaly" in contracts_df.columns:
                 contracts_df["is_contract_anomaly"] = contracts_df["is_contract_anomaly"].fillna(0)
+            if "priority_level" in contracts_df.columns:
+                contracts_df["priority_level"] = contracts_df["priority_level"].fillna("Средний")
+            if "anomaly_priority_score" in contracts_df.columns:
+                contracts_df["anomaly_priority_score"] = contracts_df["anomaly_priority_score"].fillna(0.0)
+            if "top_anomaly_factors" in contracts_df.columns:
+                contracts_df["top_anomaly_factors"] = contracts_df["top_anomaly_factors"].fillna("")
     else:
         logger.warning("ML-детекция не выполнялась или пустой результат, ML score = 0")
-        # Если ML-детекция не выполнялась, добавляем пустую колонку
+        # Если ML-детекция не выполнялась, добавляем пустые колонки
         contracts_df["contract_ml_score"] = 0.0
+        contracts_df["priority_level"] = "Средний"
+        contracts_df["anomaly_priority_score"] = 0.0
+        contracts_df["top_anomaly_factors"] = ""
     
     logger.info(f"Лист 01: {len(contracts_df)} аномальных контрактов")
     if not contracts_df.empty:
@@ -445,6 +465,7 @@ def generate_excel_report(
         "segment": "Сегмент",
         "manager_name": "Менеджер ФИО",
         "is_strategic": "Стратегический",
+        "priority_level": "Приоритет",
         "anomaly_reason": "Причина аномалии",
         "contract_ml_score": "ML score контракта",
         "total_revenue": "Выручка (год), руб",
@@ -457,6 +478,8 @@ def generate_excel_report(
         "positive_channels": "Доходных каналов",
         "rent_anomaly_channels": "Кол-во каналов с аномалией аренды",
         "other_anomaly_channels": "Кол-во каналов с другими аномалиями",
+        "anomaly_priority_score": "Priority Score",
+        "top_anomaly_factors": "Топ факторы аномальности",
     })
     
     target_cols = list(br.REPORT_COLUMNS_CONTRACTS)
@@ -472,9 +495,52 @@ def generate_excel_report(
             "Маржа контракта (руб)": currency_format,
             "Маржа контракта (%)": percent_format,
             "Суммарный потенциал экономии по аренде (руб/год)": currency_format,
-            "ML score контракта": ml_score_format,  # ИСПРАВЛЕНО: используем формат с 4 знаками
+            "ML score контракта": ml_score_format,
+            "Priority Score": number_format,  # Числовая оценка приоритета
         },
     )
+    
+    # Добавляем условное форматирование для колонки "Приоритет"
+    if "Приоритет" in contracts_df.columns:
+        worksheet = writer.sheets[br.SHEET_ANOMALOUS_CONTRACTS]
+        priority_col_idx = list(contracts_df.columns).index("Приоритет")
+        
+        # Форматы для разных уровней приоритета
+        critical_format = workbook.add_format({
+            'bg_color': '#FFC7CE',  # Светло-красный
+            'font_color': '#9C0006',  # Тёмно-красный
+            'bold': True
+        })
+        high_format = workbook.add_format({
+            'bg_color': '#FFEB9C',  # Светло-жёлтый
+            'font_color': '#9C6500',  # Тёмно-жёлтый
+            'bold': True
+        })
+        medium_format = workbook.add_format({
+            'bg_color': '#C6EFCE',  # Светло-зелёный
+            'font_color': '#006100',  # Тёмно-зелёный
+        })
+        
+        # Применяем условное форматирование
+        last_row = len(contracts_df) + 2  # +2 для заголовков
+        worksheet.conditional_format(3, priority_col_idx, last_row, priority_col_idx, {
+            'type': 'text',
+            'criteria': 'containing',
+            'value': 'Критический',
+            'format': critical_format
+        })
+        worksheet.conditional_format(3, priority_col_idx, last_row, priority_col_idx, {
+            'type': 'text',
+            'criteria': 'containing',
+            'value': 'Высокий',
+            'format': high_format
+        })
+        worksheet.conditional_format(3, priority_col_idx, last_row, priority_col_idx, {
+            'type': 'text',
+            'criteria': 'containing',
+            'value': 'Средний',
+            'format': medium_format
+        })
 
     # ========================================================================
     # ЛИСТ 02: АНОМАЛЬНЫЕ КАНАЛЫ

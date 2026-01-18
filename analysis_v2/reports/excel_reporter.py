@@ -760,9 +760,7 @@ def generate_excel_report(
         "rent_avg": "Стоимость аренды 1C",
         "contract_total_revenue": "Выручка контракта (год), руб",
         "channel_revenue_share": "Доля канала в выручке контракта, %",
-        "is_phantom": "Флаг_фантомный",
         "rent_anomaly_flag": "Флаг_аномалия_аренды",
-        "is_negative_margin": "Флаг_аномалия_канала",
     })
     
     target_cols = list(br.REPORT_COLUMNS_PHANTOM)
